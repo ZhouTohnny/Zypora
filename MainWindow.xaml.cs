@@ -916,16 +916,24 @@ public partial class MainWindow : Window
 
     private void OnSave(object sender, RoutedEventArgs e) => Save();
 
+    /// <summary>新建文档首次保存时弹出,明确提示输入文件名。</summary>
+    internal static SaveFileDialog CreateSaveDialog() => new()
+    {
+        Title = "保存文档 — 请输入文件名",
+        Filter = "Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*",
+        FileName = "未命名.md",
+        DefaultExt = ".md",
+        AddExtension = true,
+        OverwritePrompt = true,
+        ValidateNames = true,
+    };
+
     private bool Save()
     {
         if (_currentFile == null)
         {
-            var dlg = new SaveFileDialog
-            {
-                Filter = "Markdown 文件 (*.md)|*.md",
-                FileName = "未命名.md",
-            };
-            if (dlg.ShowDialog() != true) return false;
+            var dlg = CreateSaveDialog();
+            if (dlg.ShowDialog(this) != true) return false;
             _currentFile = dlg.FileName;
         }
 
@@ -1807,6 +1815,14 @@ public partial class MainWindow : Window
 
     // ---- keyboard shortcuts (Typora style) ----
 
+    /// <summary>焦点在表格单元格文字里时需要屏蔽的“改正文”快捷键。</summary>
+    internal static bool IsEditingShortcut(Key key, bool ctrl, bool shift)
+    {
+        if (!ctrl) return false;
+        if (shift && key is Key.K or Key.T or Key.D7 or Key.O or Key.Z) return true;
+        return key is Key.B or Key.I or Key.K or Key.Z or Key.Y or Key.D1 or Key.D2;
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
@@ -1837,21 +1853,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 焦点在表格单元格文字里:只放行复制/全选/保存/查找/文件操作,避免格式快捷键改到正文
-        if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase focusedCell && IsTableCellText(focusedCell))
+        // 焦点在表格单元格文字里:屏蔽格式/编辑快捷键(避免改到正文),文件与查找快捷键照常生效
+        bool inCellText = Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase focusedCell
+            && IsTableCellText(focusedCell);
+        bool blockEditingShortcut = inCellText && IsEditingShortcut(e.Key, ctrl, shift);
+
+        if (inCellText && e.Key == Key.Escape)
         {
-            if (e.Key == Key.Escape)
-            {
-                Editor.Focus();
-                e.Handled = true;
-                return;
-            }
-            if (ctrl && e.Key is Key.C or Key.Insert or Key.A or Key.S or Key.F or Key.H or Key.O or Key.N or Key.Z or Key.Y)
-            {
-                base.OnPreviewKeyDown(e);
-                return;
-            }
-            base.OnPreviewKeyDown(e);
+            Editor.Focus();
+            e.Handled = true;
             return;
         }
 
@@ -1871,24 +1881,24 @@ public partial class MainWindow : Window
         if (ctrl && e.Key == Key.F) { ShowFind(false); e.Handled = true; return; }
         if (ctrl && e.Key == Key.H) { ShowFind(true); e.Handled = true; return; }
 
-        if ((e.Key == Key.Enter || e.Key == Key.Return) && !ctrl && !shift && !_composing && _mode != ViewMode.Raw && Editor.Selection.IsEmpty)
+        if ((e.Key == Key.Enter || e.Key == Key.Return) && !ctrl && !shift && !_composing && !inCellText && _mode != ViewMode.Raw && Editor.Selection.IsEmpty)
         {
             if (TryContinueList()) { e.Handled = true; return; }
         }
 
-        if (ctrl && e.Key == Key.B) { OnBold(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.I) { OnItalic(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && shift && e.Key == Key.K) { OnCodeBlock(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && shift && e.Key == Key.T) { OnInsertTable(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.K) { OnCode(this, new RoutedEventArgs()); e.Handled = true; }
+        if (ctrl && e.Key == Key.B && !blockEditingShortcut) { OnBold(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.I && !blockEditingShortcut) { OnItalic(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.K && !blockEditingShortcut) { OnCodeBlock(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.T && !blockEditingShortcut) { OnInsertTable(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.K && !blockEditingShortcut) { OnCode(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && (e.Key == Key.OemQuestion || e.Key == Key.Oem2)) { OnTogglePreview(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.Z && !shift) { OnUndo(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.Y) { OnRedo(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && shift && e.Key == Key.Z) { OnRedo(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && shift && e.Key == Key.D7) { OnList(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && shift && e.Key == Key.O) { OnQuote(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.D1) { OnHeading1(this, new RoutedEventArgs()); e.Handled = true; }
-        else if (ctrl && e.Key == Key.D2) { OnHeading2(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.Z && !shift && !blockEditingShortcut) { OnUndo(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.Y && !blockEditingShortcut) { OnRedo(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.Z && !blockEditingShortcut) { OnRedo(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.D7 && !blockEditingShortcut) { OnList(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.O && !blockEditingShortcut) { OnQuote(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D1 && !blockEditingShortcut) { OnHeading1(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D2 && !blockEditingShortcut) { OnHeading2(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.S) { OnSave(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.N) { OnClear(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.N) { OnNewWindow(this, new RoutedEventArgs()); e.Handled = true; }

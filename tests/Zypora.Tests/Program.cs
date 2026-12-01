@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -1217,6 +1218,25 @@ internal static class WindowTests
         var welcome = Source(w);
         T.Ok("welcome not dirty", !(bool)Call(w, "HasUnsavedChanges")!);
         T.Eq("window title", "Zypora", w.Title);
+        T.Ok("new window is untitled",
+            typeof(MainWindow).GetField("_currentFile", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(w) == null);
+
+        var editingShortcut = typeof(MainWindow).GetMethod("IsEditingShortcut",
+            BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        T.Ok("cell text blocks bold shortcut", (bool)editingShortcut.Invoke(null, new object[] { Key.B, true, false })!);
+        T.Ok("cell text allows save shortcut", !(bool)editingShortcut.Invoke(null, new object[] { Key.S, true, false })!);
+        T.Ok("cell text allows open shortcut", !(bool)editingShortcut.Invoke(null, new object[] { Key.O, true, false })!);
+        T.Ok("cell text blocks code shortcut", (bool)editingShortcut.Invoke(null, new object[] { Key.K, true, false })!);
+        T.Ok("cell text blocks table shortcut", (bool)editingShortcut.Invoke(null, new object[] { Key.T, true, true })!);
+
+        var saveDialog = (Microsoft.Win32.SaveFileDialog)typeof(MainWindow)
+            .GetMethod("CreateSaveDialog", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(null, null)!;
+        T.Eq("save dialog prompts naming", "保存文档 — 请输入文件名", saveDialog.Title);
+        T.Eq("save dialog default ext", "md", saveDialog.DefaultExt);
+        T.Ok("save dialog adds extension", saveDialog.AddExtension);
+        T.Eq("save dialog default name", "未命名.md", saveDialog.FileName);
+        T.Ok("save dialog markdown filter", saveDialog.Filter.Contains("*.md"));
 
         var settingsButton = (Button)w.FindName("SettingsMenuButton");
         T.Ok("toolbar button no focus dotted rect", settingsButton.FocusVisualStyle == null);
