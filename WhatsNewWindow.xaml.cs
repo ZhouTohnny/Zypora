@@ -17,6 +17,7 @@ public partial class WhatsNewWindow : Window
         Resources["Br.Hover"] = new SolidColorBrush(c.Hover);
 
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeNative.ApplyTitleBarTheme(this, theme);
 
         HeadlineText.Text = $"已更新到 v{info.Version}";
         BodyText.Text = string.IsNullOrWhiteSpace(info.Text)

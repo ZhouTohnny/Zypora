@@ -5,6 +5,7 @@ namespace Zypora;
 public static class LineEditor
 {
     private static readonly Regex HeadingRegex = new(@"^(#{1,6})(?: (.*)|$)", RegexOptions.Compiled);
+    private static readonly Regex TaskPrefix = new(@"^(\s*)([-*+])(\s+)\[([ xX])\]( +)", RegexOptions.Compiled);
     private static readonly Regex UlPrefix = new(@"^(\s*)([-*+])( +)", RegexOptions.Compiled);
     private static readonly Regex OlPrefix = new(@"^(\s*)(\d+)([.)])( +)", RegexOptions.Compiled);
 
@@ -40,22 +41,30 @@ public static class LineEditor
         bool hadCr = rawLine.EndsWith("\r");
         var core = hadCr ? rawLine.Substring(0, rawLine.Length - 1) : rawLine;
 
+        var task = TaskPrefix.Match(core);
         var ul = UlPrefix.Match(core);
         var ol = OlPrefix.Match(core);
-        if (!ul.Success && !ol.Success) return (false, source, caret);
+        if (!task.Success && !ul.Success && !ol.Success) return (false, source, caret);
 
         string newPrefix;
-        if (ul.Success)
+        int prefixLen;
+        if (task.Success)
+        {
+            newPrefix = task.Groups[1].Value + task.Groups[2].Value + task.Groups[3].Value + "[ ]" + task.Groups[5].Value;
+            prefixLen = task.Length;
+        }
+        else if (ul.Success)
         {
             newPrefix = ul.Groups[1].Value + ul.Groups[2].Value + ul.Groups[3].Value;
+            prefixLen = ul.Length;
         }
         else
         {
             int n = int.Parse(ol.Groups[2].Value);
             newPrefix = ol.Groups[1].Value + (n + 1).ToString() + ol.Groups[3].Value + ol.Groups[4].Value;
+            prefixLen = ol.Length;
         }
 
-        var prefixLen = ul.Success ? ul.Length : ol.Length;
         bool empty = core.Substring(prefixLen).Trim().Length == 0;
 
         if (empty)
@@ -204,5 +213,28 @@ public static class LineEditor
         }
         lineStart = lastStart;
         return Math.Max(0, lines.Length - 1);
+    }
+
+    // 切换指定行(0-based)的任务列表勾选状态: [ ] ↔ [x]
+    public static (bool Changed, string Text) ToggleTaskAtLine(string source, int lineIndex)
+    {
+        if (lineIndex < 0 || string.IsNullOrEmpty(source)) return (false, source);
+
+        var rawLines = source.Split('\n');
+        if (lineIndex >= rawLines.Length) return (false, source);
+
+        var raw = rawLines[lineIndex];
+        bool hadCr = raw.EndsWith("\r");
+        var core = hadCr ? raw.Substring(0, raw.Length - 1) : raw;
+
+        var m = TaskPrefix.Match(core);
+        if (!m.Success) return (false, source);
+
+        bool wasChecked = m.Groups[4].Value is "x" or "X";
+        string nextMark = wasChecked ? " " : "x";
+        int markPos = m.Groups[4].Index;
+        var updated = core.Substring(0, markPos) + nextMark + core.Substring(markPos + 1);
+        rawLines[lineIndex] = updated + (hadCr ? "\r" : "");
+        return (true, string.Join("\n", rawLines));
     }
 }

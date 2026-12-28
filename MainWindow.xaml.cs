@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -15,6 +16,8 @@ public enum ViewMode { Preview, Raw }
 
 public partial class MainWindow : Window
 {
+    private static readonly System.Text.RegularExpressions.Regex TaskListRegex =
+        new(@"^\s*[-*+]\s+\[[ xX]\]\s+");
     private static readonly System.Text.RegularExpressions.Regex UnorderedRegex =
         new(@"^\s*[-*+]\s+");
     private static readonly System.Text.RegularExpressions.Regex OrderedRegex =
@@ -42,6 +45,9 @@ public partial class MainWindow : Window
 
     private AppSettings _settings = new();
     private AppTheme _theme = AppTheme.Light;
+    private double _fontSize = 16;
+    private bool _centeredLayout = true;
+    private bool _saveImagesRelativeToDoc = true;
 
     // ---- 手动检查更新 ----
     private bool _checkingUpdate;
@@ -57,8 +63,6 @@ public partial class MainWindow : Window
 
     private readonly List<(int Start, int Length)> _matches = new();
     private int _matchIndex = -1;
-    private static readonly Brush MatchBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xF3, 0xA0));
-    private static readonly Brush CurrentMatchBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x47));
 
     // ---- 预览表格鼠标选中与复制 ----
     private TableCellInfo? _tableDragAnchor;
@@ -112,6 +116,7 @@ public partial class MainWindow : Window
         Editor.AllowDrop = true;
         Editor.PreviewDragOver += OnDragOver;
         Editor.PreviewDrop += OnDrop;
+        Editor.PreviewMouseWheel += OnEditorPreviewMouseWheel;
         Editor.SizeChanged += (_, _) =>
         {
             if (Math.Abs(Editor.ActualWidth - _fitWidth) < 8) return;
@@ -126,6 +131,12 @@ public partial class MainWindow : Window
             }));
         _scrollBarTimer.Tick += (_, _) => HideReadingScrollBar();
 
+        _settings = SettingsStore.Load(SettingsStore.DefaultDir);
+        _theme = _settings.ResolveTheme();
+        _fontSize = _settings.ResolveFontSize();
+        _centeredLayout = _settings.CenteredLayout;
+        _saveImagesRelativeToDoc = _settings.SaveImagesRelativeToDoc;
+
         _mode = ViewMode.Preview;
         SetDocument(BuildForMode(LoadWelcomeText()));
         _savedText = GetSourceText();
@@ -135,14 +146,14 @@ public partial class MainWindow : Window
         UpdateChrome();
 
         Activated += (_, _) => _fileMonitor?.Refresh();
+        SourceInitialized += (_, _) => ThemeNative.ApplyTitleBarTheme(this, _theme);
 
         _statusTimer.Tick += (_, _) => HideUpdateStatus();
         VersionInfoItem.Header = "版本 v" + UpdateService.CurrentVersion();
 
-        _settings = SettingsStore.Load(SettingsStore.DefaultDir);
-        _theme = _settings.ResolveTheme();
         ApplyTheme();
         UpdateThemeMenu();
+        RefreshRecentFilesMenu();
     }
 
     private string GetSourceText() => EditableRenderer.ReadSource(Editor.Document);
@@ -164,9 +175,12 @@ public partial class MainWindow : Window
         _suppressChanged = false;
         FitContentToWidth();
         RefreshDirty();
+        UpdateStatusBar();
     }
 
-    /// <summary>把表格/图片按编辑区宽度适配,避免内容超出窗口被裁掉。</summary>
+    private const double MaxComfortableWidth = 860;
+
+    /// <summary>把正文排版与表格/图片按编辑区宽度适配,兼顾宽屏居中阅读与窄屏自适应。</summary>
     private void FitContentToWidth()
     {
         var doc = Editor.Document;
@@ -175,7 +189,14 @@ public partial class MainWindow : Window
         double viewport = GetViewportWidth();
         if (viewport <= 50) return; // 布局尚未完成,等 SizeChanged 再处理
 
-        double available = viewport - doc.PagePadding.Left - doc.PagePadding.Right;
+        double horizontalPad = 40;
+        if (_centeredLayout && _mode == ViewMode.Preview && viewport > MaxComfortableWidth + 80)
+        {
+            horizontalPad = Math.Floor((viewport - MaxComfortableWidth) / 2.0);
+        }
+        doc.PagePadding = new Thickness(horizontalPad, 28, horizontalPad, 40);
+
+        double available = viewport - horizontalPad * 2;
         if (available < 120) available = 120;
         EditableRenderer.FitContent(doc, available);
     }
@@ -209,9 +230,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ScheduleRender()
+    private void ScheduleRender(int delayMs = 350)
     {
         _renderTimer.Stop();
+        _renderTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
         _renderTimer.Start();
     }
 
@@ -219,19 +241,23 @@ public partial class MainWindow : Window
     {
         if (_suppressChanged || _composing) return;
         if (!ReferenceEquals(e.OriginalSource, Editor)) return;
+        var source = GetSourceText();
         int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        _undo.Change(GetSourceText(), caret);
+        _undo.Change(source, caret);
         _groupTimer.Stop();
         _groupTimer.Start();
         RefreshDirty();
+        UpdateStatusBar(source);
 
         if (_mode == ViewMode.Preview)
         {
-            QueueRender();
+            // 大文档输入时做轻微防抖,避免每敲一字都全量重建 FlowDocument 造成卡顿
+            if (source.Length >= 3000) ScheduleRender(120);
+            else QueueRender();
         }
         else
         {
-            ScheduleRender();
+            ScheduleRender(350);
         }
     }
 
@@ -252,8 +278,8 @@ public partial class MainWindow : Window
         var theme = RenderTheme.Of(_theme);
         return _mode switch
         {
-            ViewMode.Raw => EditableRenderer.BuildRaw(source, theme),
-            _ => EditableRenderer.BuildPreview(source, DocDir, AppContext.BaseDirectory, theme),
+            ViewMode.Raw => EditableRenderer.BuildRaw(source, theme, _fontSize),
+            _ => EditableRenderer.BuildPreview(source, DocDir, AppContext.BaseDirectory, theme, _fontSize),
         };
     }
 
@@ -353,8 +379,57 @@ public partial class MainWindow : Window
     private void UpdateChrome()
     {
         UpdateModeMenu();
-        Title = "Zypora";
+        ModeMenuButton.Content = (_mode == ViewMode.Raw ? "原生" : "预览") + " ▾";
+        ThemeMenuButton.Content = AppThemeCodes.Label(_theme) + " ▾";
+
+        if (_currentFile == null)
+        {
+            Title = _dirty ? "● 未命名 - Zypora" : "Zypora";
+        }
+        else
+        {
+            var name = Path.GetFileName(_currentFile);
+            Title = _dirty ? $"● {name} - Zypora" : $"{name} - Zypora";
+        }
+
         ReloadFileItem.IsEnabled = _currentFile != null;
+        UpdateStatusBar();
+    }
+
+    private void UpdateStatusBar(string? source = null)
+    {
+        if (StatusFileText == null) return;
+        var text = source ?? GetSourceText();
+        var fileName = _currentFile == null ? "未命名" : Path.GetFileName(_currentFile);
+        StatusFileText.Text = _dirty ? "● " + fileName : fileName;
+
+        int chars = 0;
+        int words = 0;
+        int lines = 1;
+        bool inWord = false;
+        foreach (var ch in text)
+        {
+            if (ch == '\n') { lines++; inWord = false; continue; }
+            if (ch == '\r') continue;
+            if (!char.IsWhiteSpace(ch)) chars++;
+
+            if (ch >= 0x4E00 && ch <= 0x9FFF)
+            {
+                words++;
+                inWord = false;
+            }
+            else if (char.IsLetterOrDigit(ch))
+            {
+                if (!inWord) { words++; inWord = true; }
+            }
+            else
+            {
+                inWord = false;
+            }
+        }
+        StatusStatsText.Text = $"{words} 词 · {chars} 字 · {lines} 行";
+        StatusLayoutButton.Content = _centeredLayout ? "居中" : "满宽";
+        StatusZoomButton.Content = $"{(int)Math.Round(_fontSize / 16.0 * 100)}%";
     }
 
     // ---- 模式下拉(预览 / 原生 / 阅读) ----
@@ -489,6 +564,8 @@ public partial class MainWindow : Window
 
     private void OnItalic(object sender, RoutedEventArgs e) => ToggleInline("*", requireSelection: true);
 
+    private void OnStrikethrough(object sender, RoutedEventArgs e) => ToggleInline("~~", requireSelection: true);
+
     private void OnCode(object sender, RoutedEventArgs e) => ToggleInline("`");
 
     private void OnCodeBlock(object sender, RoutedEventArgs e)
@@ -511,6 +588,8 @@ public partial class MainWindow : Window
 
     private void OnOrderedList(object sender, RoutedEventArgs e) => ToggleLinePrefix("1. ", OrderedRegex);
 
+    private void OnTaskList(object sender, RoutedEventArgs e) => ToggleLinePrefix("- [ ] ", TaskListRegex);
+
     private void OnInsertTable(object sender, RoutedEventArgs e) => InsertTable();
 
     private void InsertTable()
@@ -532,6 +611,59 @@ public partial class MainWindow : Window
     private void OnHeading1(object sender, RoutedEventArgs e) => ToggleHeading(1);
 
     private void OnHeading2(object sender, RoutedEventArgs e) => ToggleHeading(2);
+
+    private void OnHeading3(object sender, RoutedEventArgs e) => ToggleHeading(3);
+
+    private void ChangeFontSize(double nextSize)
+    {
+        double clamped = Math.Clamp(Math.Round(nextSize), 12, 30);
+        if (Math.Abs(clamped - _fontSize) < 0.01) return;
+
+        _fontSize = clamped;
+        double scroll = GetVerticalScrollOffset();
+        var source = GetSourceText();
+        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
+        SetDocument(BuildForMode(source));
+        Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(caret, 0, source.Length));
+        SetVerticalScrollOffset(scroll);
+        UpdateStatusBar(source);
+
+        var s = SettingsStore.Load(SettingsStore.DefaultDir);
+        s.FontSize = _fontSize;
+        SettingsStore.Save(SettingsStore.DefaultDir, s);
+        _settings = s;
+    }
+
+    private void OnResetZoom(object sender, RoutedEventArgs e) => ChangeFontSize(16);
+
+    private void OnEditorPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+        ChangeFontSize(_fontSize + (e.Delta > 0 ? 1 : -1));
+        e.Handled = true;
+    }
+
+    private void OnToggleCenteredLayout(object sender, RoutedEventArgs e)
+    {
+        _centeredLayout = !_centeredLayout;
+        FitContentToWidth();
+        UpdateStatusBar();
+
+        var s = SettingsStore.Load(SettingsStore.DefaultDir);
+        s.CenteredLayout = _centeredLayout;
+        SettingsStore.Save(SettingsStore.DefaultDir, s);
+        _settings = s;
+    }
+
+    private void OnToggleRelativeImage(object sender, RoutedEventArgs e)
+    {
+        _saveImagesRelativeToDoc = RelativeImageItem.IsChecked;
+        var s = SettingsStore.Load(SettingsStore.DefaultDir);
+        s.SaveImagesRelativeToDoc = _saveImagesRelativeToDoc;
+        SettingsStore.Save(SettingsStore.DefaultDir, s);
+        _settings = s;
+        ShowUpdateStatus(_saveImagesRelativeToDoc ? "图片将优先存至文档目录 assets/" : "图片将存至程序安装目录 assets/", 3000);
+    }
 
     private void OnToggleTopmost(object sender, RoutedEventArgs e)
         => Topmost = TopmostButton.IsChecked == true;
@@ -590,6 +722,7 @@ public partial class MainWindow : Window
         MarkMenuItem(ThemeLightItem, _theme == AppTheme.Light, AppThemeCodes.Label(AppTheme.Light));
         MarkMenuItem(ThemeDarkItem, _theme == AppTheme.Dark, AppThemeCodes.Label(AppTheme.Dark));
         MarkMenuItem(ThemeEyeItem, _theme == AppTheme.Eye, AppThemeCodes.Label(AppTheme.Eye));
+        ThemeMenuButton.Content = AppThemeCodes.Label(_theme) + " ▾";
     }
 
     private void ApplyTheme()
@@ -612,12 +745,17 @@ public partial class MainWindow : Window
 
         Editor.Background = new SolidColorBrush(c.EditorBg);
         Editor.CaretBrush = new SolidColorBrush(c.Caret);
+        ThemeNative.ApplyTitleBarTheme(this, _theme);
 
         // 用新主题重建文档
         var source = GetSourceText();
         int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
         SetDocument(BuildForMode(source));
         Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(caret, 0, source.Length));
+        if (FindBar.Visibility == Visibility.Visible)
+        {
+            PaintHighlights();
+        }
     }
 
     // ---- 阅读模式(沉浸式) ----
@@ -651,6 +789,7 @@ public partial class MainWindow : Window
         Editor.IsReadOnly = true;
         FindBar.Visibility = Visibility.Collapsed;
         ToolbarBorder.Visibility = Visibility.Collapsed;
+        StatusBarBorder.Visibility = Visibility.Collapsed;
         ExitReadingButton.Visibility = Visibility.Visible;
         InitReadingScrollBar();
 
@@ -680,6 +819,7 @@ public partial class MainWindow : Window
         ExitReadingButton.Visibility = Visibility.Collapsed;
         ResetReadingScrollBar();
         ToolbarBorder.Visibility = Visibility.Visible;
+        StatusBarBorder.Visibility = Visibility.Visible;
         FindBar.Visibility = _findBarBeforeReading;
 
         // 顺序很关键:必须先恢复 WindowStyle/ResizeMode,再清除 WindowChrome。
@@ -905,6 +1045,7 @@ public partial class MainWindow : Window
             _undo.Reset(_savedText, 0);
             AttachFileMonitor(path, _savedText);
             ClearFileFlags();
+            RecordRecentFile(path);
             UpdateChrome();
             Editor.Focus();
         }
@@ -914,7 +1055,78 @@ public partial class MainWindow : Window
         }
     }
 
+    private void RecordRecentFile(string path)
+    {
+        try
+        {
+            var s = SettingsStore.Load(SettingsStore.DefaultDir);
+            s.AddRecentFile(path);
+            SettingsStore.Save(SettingsStore.DefaultDir, s);
+            _settings = s;
+            RefreshRecentFilesMenu();
+        }
+        catch
+        {
+            // 记录最近文件失败不影响主流程
+        }
+    }
+
+    private void RefreshRecentFilesMenu()
+    {
+        if (RecentFilesMenuItem == null) return;
+        RecentFilesMenuItem.Items.Clear();
+
+        var list = SettingsStore.Load(SettingsStore.DefaultDir).RecentFiles;
+        if (list == null || list.Count == 0)
+        {
+            RecentFilesMenuItem.Items.Add(new System.Windows.Controls.MenuItem
+            {
+                Header = "（无记录）",
+                IsEnabled = false,
+            });
+            return;
+        }
+
+        foreach (var file in list)
+        {
+            var path = file;
+            var item = new System.Windows.Controls.MenuItem
+            {
+                Header = Path.GetFileName(path),
+                ToolTip = path,
+            };
+            item.Click += (_, _) =>
+            {
+                if (!File.Exists(path))
+                {
+                    ConfirmWindow.Alert(this, _theme, "文件不存在", $"找不到文件：\n{path}");
+                    return;
+                }
+                if (!ConfirmDiscard()) return;
+                LoadFile(path);
+            };
+            RecentFilesMenuItem.Items.Add(item);
+        }
+
+        RecentFilesMenuItem.Items.Add(new System.Windows.Controls.Separator
+        {
+            Style = (Style)FindResource("MenuSeparator"),
+        });
+        var clear = new System.Windows.Controls.MenuItem { Header = "清空记录" };
+        clear.Click += (_, _) =>
+        {
+            var s = SettingsStore.Load(SettingsStore.DefaultDir);
+            s.RecentFiles = new List<string>();
+            SettingsStore.Save(SettingsStore.DefaultDir, s);
+            _settings = s;
+            RefreshRecentFilesMenu();
+        };
+        RecentFilesMenuItem.Items.Add(clear);
+    }
+
     private void OnSave(object sender, RoutedEventArgs e) => Save();
+
+    private void OnSaveAs(object sender, RoutedEventArgs e) => SaveAs();
 
     /// <summary>新建文档首次保存时弹出,明确提示输入文件名。</summary>
     internal static SaveFileDialog CreateSaveDialog() => new()
@@ -927,6 +1139,39 @@ public partial class MainWindow : Window
         OverwritePrompt = true,
         ValidateNames = true,
     };
+
+    private bool SaveAs()
+    {
+        var dlg = CreateSaveDialog();
+        if (_currentFile != null)
+        {
+            dlg.Title = "另存为";
+            dlg.FileName = Path.GetFileName(_currentFile);
+            var dir = Path.GetDirectoryName(_currentFile);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) dlg.InitialDirectory = dir;
+        }
+        if (dlg.ShowDialog(this) != true) return false;
+
+        try
+        {
+            var text = GetSourceText();
+            File.WriteAllText(dlg.FileName, text);
+            _currentFile = dlg.FileName;
+            _savedText = text;
+            AttachFileMonitor(_currentFile, text);
+            ClearFileFlags();
+            RecordRecentFile(_currentFile);
+            RefreshDirty();
+            UpdateChrome();
+            ShowUpdateStatus("已保存", 2000);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowError("保存失败", ex);
+            return false;
+        }
+    }
 
     private bool Save()
     {
@@ -946,14 +1191,15 @@ public partial class MainWindow : Window
             _savedText = text;
             AttachFileMonitor(_currentFile, text);
             ClearFileFlags();
+            RecordRecentFile(_currentFile);
             RefreshDirty();
             UpdateChrome();
-            MessageBox.Show("已保存", "Zypora", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowUpdateStatus("已保存", 2000);
             return true;
         }
         catch (Exception ex)
         {
-            MessageBox.Show("保存失败:\n" + ex.Message, "Zypora", MessageBoxButton.OK, MessageBoxImage.Error);
+            ShowError("保存失败", ex);
             return false;
         }
     }
@@ -1113,7 +1359,10 @@ public partial class MainWindow : Window
 
     private void OnSettingsMenu(object sender, RoutedEventArgs e)
     {
-        AutoUpdateItem.IsChecked = SettingsStore.Load(SettingsStore.DefaultDir).AutoUpdate;
+        var s = SettingsStore.Load(SettingsStore.DefaultDir);
+        AutoUpdateItem.IsChecked = s.AutoUpdate;
+        CenteredLayoutItem.IsChecked = _centeredLayout;
+        RelativeImageItem.IsChecked = _saveImagesRelativeToDoc;
         var cm = SettingsMenuButton.ContextMenu;
         if (cm == null) return;
         cm.PlacementTarget = SettingsMenuButton;
@@ -1255,6 +1504,33 @@ public partial class MainWindow : Window
     {
         var pt = e.GetPosition(Editor);
 
+        // 点击任务列表复选框:直接切换勾选状态
+        if (!_reading && EditableRenderer.HitTestTaskCheckbox(Editor, pt) is { } taskBox)
+        {
+            var source = GetSourceText();
+            var (changed, nextText) = LineEditor.ToggleTaskAtLine(source, taskBox.LineIndex);
+            if (changed)
+            {
+                double scroll = GetVerticalScrollOffset();
+                int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
+                ApplyCommandText(nextText, Math.Clamp(caret, 0, nextText.Length));
+                SetVerticalScrollOffset(scroll);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        // Ctrl+点击链接(或阅读模式下直接点击):用系统默认浏览器打开安全协议链接
+        if ((_reading || Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) &&
+            EditableRenderer.HitTestLinkUrl(Editor, pt) is { } linkUrl)
+        {
+            if (TryOpenExternalUrl(linkUrl))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         // 点在单元格文字上:交给单元格内的只读文本控件做字符级选择
         if (EditableRenderer.HitTestCellText(Editor, pt) is System.Windows.Controls.RichTextBox cellRtb)
         {
@@ -1276,6 +1552,23 @@ public partial class MainWindow : Window
         BeginTableDrag(cell);
         Editor.Focus();
         e.Handled = true;
+    }
+
+    private bool TryOpenExternalUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme is not ("http" or "https" or "mailto")) return false;
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowError("无法打开链接", ex);
+            return true;
+        }
     }
 
     internal void SetActiveCellTextBox(System.Windows.Controls.RichTextBox? cellRtb)
@@ -1504,7 +1797,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnExportPdf(object sender, RoutedEventArgs e)
+    private async void OnExportPdf(object sender, RoutedEventArgs e)
     {
         var save = new SaveFileDialog
         {
@@ -1513,15 +1806,21 @@ public partial class MainWindow : Window
         };
         if (save.ShowDialog() != true) return;
 
+        var source = GetSourceText();
+        var docDir = DocDir;
+        var appDir = AppContext.BaseDirectory;
+        ShowUpdateStatus("正在导出 PDF…", 0);
+
         try
         {
-            var bytes = PdfExporter.Export(GetSourceText());
-            File.WriteAllBytes(save.FileName, bytes);
-            MessageBox.Show("PDF 已导出。", "Zypora", MessageBoxButton.OK, MessageBoxImage.Information);
+            var bytes = await Task.Run(() => PdfExporter.Export(source, docDir, appDir));
+            await File.WriteAllBytesAsync(save.FileName, bytes);
+            ShowUpdateStatus("PDF 已导出", 2500);
         }
         catch (Exception ex)
         {
-            MessageBox.Show("导出失败:\n" + ex.Message, "Zypora", MessageBoxButton.OK, MessageBoxImage.Error);
+            HideUpdateStatus();
+            ShowError("导出失败", ex);
         }
     }
 
@@ -1565,28 +1864,39 @@ public partial class MainWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        if (_reading)
-        {
-            e.Effects = DragDropEffects.None;
-            e.Handled = true;
-            return;
-        }
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        e.Effects = DragDropEffects.Copy;
+        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        bool hasMd = files?.Any(ImageSupport.IsMarkdownExtension) == true;
+        bool hasImg = !_reading && files?.Any(ImageSupport.IsImageExtension) == true;
+
+        e.Effects = (hasMd || hasImg) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnDrop(object sender, DragEventArgs e)
     {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        if (files == null || files.Length == 0) return;
+
+        var mdFile = files.FirstOrDefault(ImageSupport.IsMarkdownExtension);
+        if (mdFile != null)
+        {
+            e.Handled = true;
+            if (_reading) ExitReadingMode();
+            if (!ConfirmDiscard()) return;
+            LoadFile(mdFile);
+            return;
+        }
+
         if (_reading)
         {
             e.Handled = true;
             return;
         }
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-        var images = files?.Where(ImageSupport.IsImageExtension).ToArray();
-        if (images is not { Length: > 0 }) return;
+
+        var images = files.Where(ImageSupport.IsImageExtension).ToArray();
+        if (images.Length == 0) return;
 
         e.Handled = true;
         InsertImageFiles(images);
@@ -1595,13 +1905,24 @@ public partial class MainWindow : Window
     // 未保存文档先提示保存(用户取消则中止)
     private bool EnsureSavedForImage() => _currentFile != null || Save();
 
+    private (string TargetDir, bool UseRelative) ResolveImageTarget()
+    {
+        if (_saveImagesRelativeToDoc && !string.IsNullOrEmpty(DocDir))
+        {
+            return (Path.Combine(DocDir, "assets"), true);
+        }
+        return (AssetsDir, false);
+    }
+
     private void InsertClipboardImage(BitmapSource img)
     {
         if (!EnsureSavedForImage()) return;
         try
         {
-            var path = ImageSupport.SaveBitmapToAssets(img, AssetsDir, NewToken());
-            InsertImageMarkdown(new[] { path });
+            var (dir, relative) = ResolveImageTarget();
+            var path = ImageSupport.SaveBitmapToAssets(img, dir, NewToken());
+            var mdPath = relative ? "assets/" + Path.GetFileName(path) : path;
+            InsertImageMarkdown(new[] { mdPath });
         }
         catch (Exception ex)
         {
@@ -1612,12 +1933,14 @@ public partial class MainWindow : Window
     private void InsertImageFiles(IReadOnlyList<string> files)
     {
         if (!EnsureSavedForImage()) return;
+        var (dir, relative) = ResolveImageTarget();
         var copied = new List<string>();
         try
         {
             foreach (var f in files)
             {
-                copied.Add(ImageSupport.CopyFileToAssets(f, AssetsDir, NewToken()));
+                var path = ImageSupport.CopyFileToAssets(f, dir, NewToken());
+                copied.Add(relative ? "assets/" + Path.GetFileName(path) : path);
             }
         }
         catch (Exception ex)
@@ -1628,18 +1951,18 @@ public partial class MainWindow : Window
         if (copied.Count > 0) InsertImageMarkdown(copied);
     }
 
-    private void InsertImageMarkdown(IReadOnlyList<string> absolutePaths)
+    private void InsertImageMarkdown(IReadOnlyList<string> paths)
     {
         var source = GetSourceText();
         int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        var (text, newCaret) = ImageSupport.InsertImageLines(source, caret, absolutePaths);
+        var (text, newCaret) = ImageSupport.InsertImageLines(source, caret, paths);
         ApplyCommandText(text, newCaret);
     }
 
     private static string NewToken() => Guid.NewGuid().ToString("N").Substring(0, 8);
 
-    private static void ShowError(string title, Exception ex)
-        => MessageBox.Show(title + ":\n" + ex.Message, "Zypora", MessageBoxButton.OK, MessageBoxImage.Error);
+    private void ShowError(string title, Exception ex)
+        => ConfirmWindow.Alert(this, _theme, title, ex.Message);
 
     // ---- 查找 / 替换 ----
 
@@ -1720,6 +2043,7 @@ public partial class MainWindow : Window
 
     private void PaintHighlights()
     {
+        var theme = RenderTheme.Of(_theme);
         _suppressChanged = true;
         try
         {
@@ -1729,7 +2053,7 @@ public partial class MainWindow : Window
                 var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start);
                 var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start + len);
                 var range = new TextRange(p1, p2);
-                range.ApplyPropertyValue(TextElement.BackgroundProperty, i == _matchIndex ? CurrentMatchBrush : MatchBrush);
+                range.ApplyPropertyValue(TextElement.BackgroundProperty, i == _matchIndex ? theme.CurrentMatchBg : theme.MatchBg);
             }
         }
         finally
@@ -1819,14 +2143,19 @@ public partial class MainWindow : Window
     internal static bool IsEditingShortcut(Key key, bool ctrl, bool shift)
     {
         if (!ctrl) return false;
-        if (shift && key is Key.K or Key.T or Key.D7 or Key.O or Key.Z) return true;
-        return key is Key.B or Key.I or Key.K or Key.Z or Key.Y or Key.D1 or Key.D2;
+        if (shift && key is Key.K or Key.T or Key.D7 or Key.O or Key.Z or Key.X or Key.L) return true;
+        return key is Key.B or Key.I or Key.K or Key.Z or Key.Y or Key.D1 or Key.D2 or Key.D3 or Key.D4 or Key.D5 or Key.D6;
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+
+        // 字号缩放(阅读/预览/原生均可用)
+        if (ctrl && e.Key is Key.OemPlus or Key.Add) { ChangeFontSize(_fontSize + 1); e.Handled = true; return; }
+        if (ctrl && e.Key is Key.OemMinus or Key.Subtract) { ChangeFontSize(_fontSize - 1); e.Handled = true; return; }
+        if (ctrl && e.Key is Key.D0 or Key.NumPad0) { ChangeFontSize(16); e.Handled = true; return; }
 
         // 预览/阅读模式下已点击选中表格单元格时,Ctrl+C 直接复制单元格/选中区域
         if (ctrl && !shift && (e.Key == Key.C || e.Key == Key.Insert) && TryCopySelectedTableCells())
@@ -1888,6 +2217,8 @@ public partial class MainWindow : Window
 
         if (ctrl && e.Key == Key.B && !blockEditingShortcut) { OnBold(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.I && !blockEditingShortcut) { OnItalic(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.X && !blockEditingShortcut) { OnStrikethrough(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.L && !blockEditingShortcut) { OnTaskList(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.K && !blockEditingShortcut) { OnCodeBlock(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.T && !blockEditingShortcut) { OnInsertTable(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.K && !blockEditingShortcut) { OnCode(this, new RoutedEventArgs()); e.Handled = true; }
@@ -1899,6 +2230,11 @@ public partial class MainWindow : Window
         else if (ctrl && shift && e.Key == Key.O && !blockEditingShortcut) { OnQuote(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.D1 && !blockEditingShortcut) { OnHeading1(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.D2 && !blockEditingShortcut) { OnHeading2(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D3 && !blockEditingShortcut) { ToggleHeading(3); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D4 && !blockEditingShortcut) { ToggleHeading(4); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D5 && !blockEditingShortcut) { ToggleHeading(5); e.Handled = true; }
+        else if (ctrl && e.Key == Key.D6 && !blockEditingShortcut) { ToggleHeading(6); e.Handled = true; }
+        else if (ctrl && shift && e.Key == Key.S) { OnSaveAs(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.S) { OnSave(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.N) { OnClear(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.N) { OnNewWindow(this, new RoutedEventArgs()); e.Handled = true; }

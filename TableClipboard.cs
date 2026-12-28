@@ -17,6 +17,7 @@ public static class TableClipboard
 {
     private static readonly Regex CodeRegex = new(@"`([^`]+)`", RegexOptions.Compiled);
     private static readonly Regex BoldRegex = new(@"(\*\*|__)(.+?)(\1)", RegexOptions.Compiled);
+    private static readonly Regex StrikeRegex = new(@"~~(.+?)~~", RegexOptions.Compiled);
     private static readonly Regex ItalicRegex = new(@"(?<![*_])(\*|_)(?![*_])(.+?)(?<![*_])(\1)(?![*_])", RegexOptions.Compiled);
 
     /// <summary>成功写入剪贴板后触发(参数为简短提示文案,如"已复制单元格")。</summary>
@@ -28,6 +29,7 @@ public static class TableClipboard
         var s = text.Trim();
         s = CodeRegex.Replace(s, "$1");
         s = BoldRegex.Replace(s, "$2");
+        s = StrikeRegex.Replace(s, "$1");
         s = ItalicRegex.Replace(s, "$2");
         return s.Trim();
     }

@@ -8,6 +8,9 @@ using System.Windows.Media.Imaging;
 
 namespace Zypora;
 
+public sealed record TaskCheckboxInfo(int LineIndex, bool IsChecked);
+public sealed record LinkSpanInfo(string Url);
+
 public static class EditableRenderer
 {
     private static readonly string Mono = "Consolas";
@@ -16,6 +19,12 @@ public static class EditableRenderer
     private static readonly Regex BoldRegex = new(@"(\*\*|__)(.+?)(\1)", RegexOptions.Compiled);
     private static readonly Regex ItalicRegex = new(@"(?<![*_])(\*|_)(?![*_])(.+?)(?<![*_])(\1)(?![*_])", RegexOptions.Compiled);
     private static readonly Regex CodeRegex = new(@"(`[^`]+`)", RegexOptions.Compiled);
+    private static readonly Regex StrikeRegex = new(@"~~(.+?)~~", RegexOptions.Compiled);
+    private static readonly Regex LinkRegex = new(@"(?<!!)\[([^\[\]]+)\]\(([^\s()]+)\)", RegexOptions.Compiled);
+    private static readonly Regex TaskListRegex = new(@"^[-*+] +\[([ xX])\] +", RegexOptions.Compiled);
+
+    private static readonly object ImageCacheLock = new();
+    private static readonly Dictionary<string, (DateTime WriteTimeUtc, BitmapImage Image)> ImageCache = new(StringComparer.OrdinalIgnoreCase);
 
     public static string ReadSource(FlowDocument doc)
     {
@@ -27,18 +36,18 @@ public static class EditableRenderer
         return text;
     }
 
-    public static FlowDocument Build(string markdown) => Build(markdown, preview: false, docDir: null, appDir: null, RenderTheme.Light);
+    public static FlowDocument Build(string markdown) => Build(markdown, preview: false, docDir: null, appDir: null, RenderTheme.Light, 16);
 
-    public static FlowDocument BuildPreview(string markdown, string? docDir = null, string? appDir = null, RenderTheme? theme = null)
-        => Build(markdown, preview: true, docDir, appDir, theme ?? RenderTheme.Light);
+    public static FlowDocument BuildPreview(string markdown, string? docDir = null, string? appDir = null, RenderTheme? theme = null, double baseFontSize = 16)
+        => Build(markdown, preview: true, docDir, appDir, theme ?? RenderTheme.Light, baseFontSize);
 
-    public static FlowDocument BuildRaw(string markdown, RenderTheme? theme = null)
+    public static FlowDocument BuildRaw(string markdown, RenderTheme? theme = null, double baseFontSize = 16)
     {
         var t = theme ?? RenderTheme.Light;
         var doc = new FlowDocument
         {
             FontFamily = new FontFamily(Mono),
-            FontSize = 14,
+            FontSize = Math.Max(11, baseFontSize - 2),
             PagePadding = new Thickness(40, 28, 40, 40),
             Foreground = t.Text,
         };
@@ -145,12 +154,45 @@ public static class EditableRenderer
         return new InlineUIContainer(dot) { BaselineAlignment = BaselineAlignment.Center };
     }
 
-    private static FlowDocument Build(string markdown, bool preview, string? docDir, string? appDir, RenderTheme theme)
+    private static InlineUIContainer CreateTaskCheckbox(int lineIndex, bool isChecked, RenderTheme t)
     {
+        var box = new Border
+        {
+            Width = 15,
+            Height = 15,
+            CornerRadius = new CornerRadius(3),
+            BorderThickness = new Thickness(1.5),
+            BorderBrush = isChecked ? t.QuoteLine : t.GridLineStrong,
+            Background = isChecked ? t.QuoteLine : Brushes.Transparent,
+            Margin = new Thickness(0, 0, 7, 0),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Tag = new TaskCheckboxInfo(lineIndex, isChecked),
+            ToolTip = isChecked ? "点击取消完成" : "点击标记完成",
+        };
+        if (isChecked)
+        {
+            box.Child = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 2.5,6.5 L 5.5,9.5 L 10.5,3.5"),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.8,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        return new InlineUIContainer(box) { BaselineAlignment = BaselineAlignment.Center };
+    }
+
+    private static FlowDocument Build(string markdown, bool preview, string? docDir, string? appDir, RenderTheme theme, double baseFontSize)
+    {
+        baseFontSize = Math.Clamp(baseFontSize, 12, 30);
         var doc = new FlowDocument
         {
             FontFamily = new FontFamily(Body),
-            FontSize = 16,
+            FontSize = baseFontSize,
             PagePadding = new Thickness(40, 28, 40, 40),
             Foreground = theme.Text,
         };
@@ -165,6 +207,7 @@ public static class EditableRenderer
         bool inFence = false;
         string fenceOpen = "";
         var codeLines = new List<string>();
+        double codeSize = Math.Max(11, baseFontSize - 2);
 
         for (int i = 0; i < lines.Length; i++)
         {
@@ -175,7 +218,7 @@ public static class EditableRenderer
             {
                 if (trimmed.StartsWith("```") || trimmed.StartsWith("~~~"))
                 {
-                    FlushCode(doc, fenceOpen, codeLines, line, preview, theme);
+                    FlushCode(doc, fenceOpen, codeLines, line, preview, theme, codeSize);
                     inFence = false;
                 }
                 else
@@ -195,7 +238,7 @@ public static class EditableRenderer
 
             if (preview && TableParser.TryParse(lines, i, out var table, out var tableEnd))
             {
-                AppendTable(doc, lines, i, tableEnd, table, preview, docDir, appDir, theme);
+                AppendTable(doc, lines, i, tableEnd, table, preview, docDir, appDir, theme, baseFontSize);
                 i = tableEnd - 1;
                 continue;
             }
@@ -206,20 +249,20 @@ public static class EditableRenderer
                 continue;
             }
 
-            doc.Blocks.Add(BuildLine(line, trimmed, preview, docDir, appDir, theme));
+            doc.Blocks.Add(BuildLine(line, trimmed, i, preview, docDir, appDir, theme, baseFontSize));
         }
 
         if (inFence)
         {
-            FlushCode(doc, fenceOpen, codeLines, null, preview, theme);
+            FlushCode(doc, fenceOpen, codeLines, null, preview, theme, codeSize);
         }
 
         return doc;
     }
 
-    private static void FlushCode(FlowDocument doc, string openLine, List<string> codeLines, string? closeLine, bool preview, RenderTheme t)
+    private static void FlushCode(FlowDocument doc, string openLine, List<string> codeLines, string? closeLine, bool preview, RenderTheme t, double codeSize)
     {
-        double fenceSize = preview ? 1 : 14;
+        double fenceSize = preview ? 1 : codeSize;
         doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(12, preview ? 4 : 8, 12, 0), new Thickness(0, 6, 0, 0), fenceSize, t));
 
         for (int i = 0; i < codeLines.Count; i++)
@@ -230,7 +273,7 @@ public static class EditableRenderer
                 new Run(codeLines[i]) { Foreground = t.CodeFg },
                 new Thickness(12, 0, 12, last ? (preview ? 4 : 8) : 0),
                 new Thickness(0, 0, 0, last && !preview ? 6 : 0),
-                14,
+                codeSize,
                 t));
         }
 
@@ -254,7 +297,7 @@ public static class EditableRenderer
         return p;
     }
 
-    private static Block BuildLine(string line, string trimmed, bool preview, string? docDir, string? appDir, RenderTheme t)
+    private static Block BuildLine(string line, string trimmed, int lineIndex, bool preview, string? docDir, string? appDir, RenderTheme t, double baseFontSize)
     {
         // 图片行(整行是 ![alt](src) 且含空格):隐藏文本 + 容器保持逐字恒等
         if (preview && line.Contains(' ') && ImageSupport.TryParseImageLine(trimmed, out _, out var imgSrc))
@@ -280,7 +323,14 @@ public static class EditableRenderer
         while (hash < trimmed.Length && trimmed[hash] == '#') hash++;
         if (hash > 0 && hash <= 6 && (hash >= trimmed.Length || trimmed[hash] == ' '))
         {
-            double size = hash switch { 1 => 30, 2 => 24, 3 => 20, 4 => 18, _ => 16 };
+            double size = hash switch
+            {
+                1 => baseFontSize * 1.875,
+                2 => baseFontSize * 1.5,
+                3 => baseFontSize * 1.25,
+                4 => baseFontSize * 1.125,
+                _ => baseFontSize,
+            };
             int markerLen = hash < trimmed.Length ? hash + 1 : hash;
             var marker = trimmed.Substring(0, markerLen);
             var content = trimmed.Substring(markerLen);
@@ -301,6 +351,25 @@ public static class EditableRenderer
             p.Foreground = t.QuoteFg;
             p.Inlines.Add(Marker(">", preview, t));
             AppendInlineMarkdown(p, trimmed.Substring(1), preview, t);
+            return p;
+        }
+
+        // Task list: - [ ] / - [x] (用复选框容器替换末尾空格,保持与源码逐字恒等)
+        var task = TaskListRegex.Match(trimmed);
+        if (task.Success)
+        {
+            var marker = trimmed.Substring(0, task.Length);
+            bool isChecked = task.Groups[1].Value is "x" or "X";
+            if (preview)
+            {
+                p.Inlines.Add(new Run(marker.Substring(0, marker.Length - 1)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
+                p.Inlines.Add(CreateTaskCheckbox(lineIndex, isChecked, t));
+            }
+            else
+            {
+                p.Inlines.Add(Marker(marker, false, t));
+            }
+            AppendInlineMarkdown(p, trimmed.Substring(marker.Length), preview, t, defaultStrike: preview && isChecked);
             return p;
         }
 
@@ -350,58 +419,113 @@ public static class EditableRenderer
         return p;
     }
 
-    private static void AppendInlineMarkdown(Paragraph p, string text, bool preview, RenderTheme t)
+    private static void AppendInlineMarkdown(Paragraph p, string text, bool preview, RenderTheme t, bool defaultStrike = false)
     {
-        foreach (var inline in ParseInlines(text, preview, t))
+        foreach (var inline in ParseInlines(text, preview, t, strike: defaultStrike))
         {
             p.Inlines.Add(inline);
         }
     }
 
-    private static List<Inline> ParseInlines(string text, bool preview, RenderTheme t)
+    private static Run StyledRun(string text, RenderTheme t, bool bold, bool italic, bool strike, string? linkUrl)
+    {
+        var run = new Run(text);
+        if (bold) run.FontWeight = FontWeights.Bold;
+        if (italic) run.FontStyle = FontStyles.Italic;
+
+        if (linkUrl != null)
+        {
+            run.Foreground = t.LinkFg;
+            run.Tag = new LinkSpanInfo(linkUrl);
+            run.ToolTip = linkUrl + " (Ctrl+点击打开)";
+            if (strike)
+            {
+                var decs = new TextDecorationCollection();
+                foreach (var d in TextDecorations.Underline) decs.Add(d);
+                foreach (var d in TextDecorations.Strikethrough) decs.Add(d);
+                run.TextDecorations = decs;
+            }
+            else
+            {
+                run.TextDecorations = TextDecorations.Underline;
+            }
+        }
+        else if (strike)
+        {
+            run.TextDecorations = TextDecorations.Strikethrough;
+            run.Foreground = t.StrikeFg;
+        }
+
+        return run;
+    }
+
+    private static List<Inline> ParseInlines(string text, bool preview, RenderTheme t,
+        bool bold = false, bool italic = false, bool strike = false, string? linkUrl = null)
     {
         var result = new List<Inline>();
         int pos = 0;
         while (pos < text.Length)
         {
-            var bold = BoldRegex.Match(text, pos);
-            var code = CodeRegex.Match(text, pos);
-            var italic = ItalicRegex.Match(text, pos);
+            var boldM = BoldRegex.Match(text, pos);
+            var codeM = CodeRegex.Match(text, pos);
+            var italicM = ItalicRegex.Match(text, pos);
+            var strikeM = StrikeRegex.Match(text, pos);
+            var linkM = linkUrl == null ? LinkRegex.Match(text, pos) : Match.Empty;
 
             Match? next = null;
-            if (bold.Success && (next == null || bold.Index < next.Index)) next = bold;
-            if (code.Success && (next == null || code.Index < next.Index)) next = code;
-            if (italic.Success && (next == null || italic.Index < next.Index)) next = italic;
+            if (boldM.Success && (next == null || boldM.Index < next.Index)) next = boldM;
+            if (codeM.Success && (next == null || codeM.Index < next.Index)) next = codeM;
+            if (italicM.Success && (next == null || italicM.Index < next.Index)) next = italicM;
+            if (strikeM.Success && (next == null || strikeM.Index < next.Index)) next = strikeM;
+            if (linkM.Success && (next == null || linkM.Index < next.Index)) next = linkM;
 
             if (next == null || next.Index < 0)
             {
-                result.Add(new Run(text.Substring(pos)));
+                result.Add(StyledRun(text.Substring(pos), t, bold, italic, strike, linkUrl));
                 break;
             }
 
             if (next.Index > pos)
             {
-                result.Add(new Run(text.Substring(pos, next.Index - pos)));
+                result.Add(StyledRun(text.Substring(pos, next.Index - pos), t, bold, italic, strike, linkUrl));
             }
 
-            if (next == bold)
+            if (next == boldM)
             {
-                result.Add(Marker(bold.Groups[1].Value, preview, t));
-                result.Add(new Run(bold.Groups[2].Value) { FontWeight = FontWeights.Bold });
-                result.Add(Marker(bold.Groups[3].Value, preview, t));
+                result.Add(Marker(boldM.Groups[1].Value, preview, t));
+                result.AddRange(ParseInlines(boldM.Groups[2].Value, preview, t, bold: true, italic, strike, linkUrl));
+                result.Add(Marker(boldM.Groups[3].Value, preview, t));
             }
-            else if (next == code)
+            else if (next == codeM)
             {
-                var content = code.Groups[1].Value.Trim('`');
+                var content = codeM.Groups[1].Value.Trim('`');
                 result.Add(Marker("`", preview, t));
-                result.Add(new Run(content) { FontFamily = new FontFamily(Mono), Background = t.CodeBg, Foreground = t.CodeFg });
+                var codeRun = new Run(content) { FontFamily = new FontFamily(Mono), Background = t.CodeBg, Foreground = t.CodeFg };
+                if (bold) codeRun.FontWeight = FontWeights.Bold;
+                if (strike) codeRun.TextDecorations = TextDecorations.Strikethrough;
+                if (linkUrl != null) codeRun.Tag = new LinkSpanInfo(linkUrl);
+                result.Add(codeRun);
                 result.Add(Marker("`", preview, t));
+            }
+            else if (next == strikeM)
+            {
+                result.Add(Marker("~~", preview, t));
+                result.AddRange(ParseInlines(strikeM.Groups[1].Value, preview, t, bold, italic, strike: true, linkUrl));
+                result.Add(Marker("~~", preview, t));
+            }
+            else if (next == linkM)
+            {
+                var label = linkM.Groups[1].Value;
+                var url = linkM.Groups[2].Value;
+                result.Add(Marker("[", preview, t));
+                result.AddRange(ParseInlines(label, preview, t, bold, italic, strike, linkUrl: url));
+                result.Add(Marker($")({url})".Length > 0 ? $"]({url})" : "", preview, t));
             }
             else // italic
             {
-                result.Add(Marker(italic.Groups[1].Value, preview, t));
-                result.Add(new Run(italic.Groups[2].Value) { FontStyle = FontStyles.Italic });
-                result.Add(Marker(italic.Groups[3].Value, preview, t));
+                result.Add(Marker(italicM.Groups[1].Value, preview, t));
+                result.AddRange(ParseInlines(italicM.Groups[2].Value, preview, t, bold, italic: true, strike, linkUrl));
+                result.Add(Marker(italicM.Groups[3].Value, preview, t));
             }
 
             pos = next.Index + next.Length;
@@ -411,7 +535,7 @@ public static class EditableRenderer
 
     // ---- 表格 ----
 
-    private static void AppendTable(FlowDocument doc, string[] lines, int start, int end, TableModel model, bool preview, string? docDir, string? appDir, RenderTheme t)
+    private static void AppendTable(FlowDocument doc, string[] lines, int start, int end, TableModel model, bool preview, string? docDir, string? appDir, RenderTheme t, double baseFontSize)
     {
         int cols = model.ColumnCount;
         var widths = new double[cols];
@@ -443,14 +567,14 @@ public static class EditableRenderer
             int lastSpace = line.LastIndexOf(' ');
             if (lastSpace < 0)
             {
-                doc.Blocks.Add(BuildLine(line, line.TrimStart(), preview, docDir, appDir, t));
+                doc.Blocks.Add(BuildLine(line, line.TrimStart(), k, preview, docDir, appDir, t, baseFontSize));
                 rowIndex++;
                 continue;
             }
 
             bool header = k == start;
             var cells = TableParser.SplitCells(line);
-            var visual = BuildRowVisual(model, rowIndex++, cells, widths, header, t, tableCells);
+            var visual = BuildRowVisual(model, rowIndex++, cells, widths, header, t, tableCells, baseFontSize);
 
             var p = new Paragraph { Margin = new Thickness(0) };
             p.Inlines.Add(new Run(line.Substring(0, lastSpace)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
@@ -461,7 +585,7 @@ public static class EditableRenderer
     }
 
     private static FrameworkElement BuildRowVisual(TableModel model, int rowIndex, IReadOnlyList<string> cells,
-        double[] widths, bool header, RenderTheme t, List<TableCellInfo> tableCells)
+        double[] widths, bool header, RenderTheme t, List<TableCellInfo> tableCells, double baseFontSize)
     {
         var grid = new Grid();
         for (int c = 0; c < widths.Length; c++)
@@ -472,7 +596,7 @@ public static class EditableRenderer
         for (int c = 0; c < widths.Length; c++)
         {
             var text = c < cells.Count ? cells[c] : "";
-            var cellText = BuildCellText(text, header, model.Align[c], t);
+            var cellText = BuildCellText(text, header, model.Align[c], t, baseFontSize);
 
             var border = new Border
             {
@@ -506,13 +630,13 @@ public static class EditableRenderer
         return rowBorder;
     }
 
-    private static RichTextBox BuildCellText(string text, bool header, ColumnAlign align, RenderTheme t)
+    private static RichTextBox BuildCellText(string text, bool header, ColumnAlign align, RenderTheme t, double baseFontSize)
     {
         var doc = new FlowDocument
         {
             PagePadding = new Thickness(0),
             FontFamily = new FontFamily(Body),
-            FontSize = 15,
+            FontSize = Math.Max(11, baseFontSize - 1),
             Foreground = t.Text,
         };
         var paragraph = new Paragraph { Margin = new Thickness(0), TextAlignment = AlignToTextAlignment(align) };
@@ -549,6 +673,31 @@ public static class EditableRenderer
         {
             if (cur is Border { Tag: TableCellInfo info }) return info;
             cur = VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+    public static TaskCheckboxInfo? HitTestTaskCheckbox(Visual root, Point point)
+    {
+        var hit = VisualTreeHelper.HitTest(root, point)?.VisualHit;
+        DependencyObject? cur = hit;
+        while (cur != null && cur != root)
+        {
+            if (cur is Border { Tag: TaskCheckboxInfo info }) return info;
+            cur = VisualTreeHelper.GetParent(cur) ?? LogicalTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+    public static string? HitTestLinkUrl(RichTextBox editor, Point point)
+    {
+        var ptr = editor.GetPositionFromPoint(point, snapToText: false);
+        if (ptr == null) return null;
+        DependencyObject? cur = ptr.Parent;
+        while (cur != null)
+        {
+            if (cur is FrameworkContentElement { Tag: LinkSpanInfo info }) return info.Url;
+            cur = LogicalTreeHelper.GetParent(cur);
         }
         return null;
     }
@@ -626,6 +775,32 @@ public static class EditableRenderer
         return menu;
     }
 
+    private static BitmapImage? LoadCachedBitmap(string resolvedPath)
+    {
+        var writeTime = File.GetLastWriteTimeUtc(resolvedPath);
+        lock (ImageCacheLock)
+        {
+            if (ImageCache.TryGetValue(resolvedPath, out var cached) && cached.WriteTimeUtc == writeTime)
+            {
+                return cached.Image;
+            }
+        }
+
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.UriSource = new Uri(resolvedPath);
+        bmp.EndInit();
+        bmp.Freeze();
+
+        lock (ImageCacheLock)
+        {
+            if (ImageCache.Count >= 64) ImageCache.Clear();
+            ImageCache[resolvedPath] = (writeTime, bmp);
+        }
+        return bmp;
+    }
+
     private static FrameworkElement BuildImageVisual(string src, string? docDir, string? appDir, RenderTheme t)
     {
         var resolved = ImageSupport.ResolveImagePath(src, docDir, appDir);
@@ -633,11 +808,7 @@ public static class EditableRenderer
         {
             try
             {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(resolved);
-                bmp.EndInit();
+                var bmp = LoadCachedBitmap(resolved);
                 return new Image
                 {
                     Source = bmp,

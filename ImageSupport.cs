@@ -10,7 +10,12 @@ public static class ImageSupport
 {
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".gif", ".bmp",
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp",
+    };
+
+    private static readonly HashSet<string> MarkdownExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".md", ".markdown", ".mdown", ".mkd", ".txt",
     };
 
     private static readonly Regex ImageLineRegex = new(@"^!\[(.*?)\]\((.+)\)$", RegexOptions.Compiled);
@@ -19,6 +24,12 @@ public static class ImageSupport
     {
         if (string.IsNullOrEmpty(path)) return false;
         return Extensions.Contains(Path.GetExtension(path));
+    }
+
+    public static bool IsMarkdownExtension(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        return MarkdownExtensions.Contains(Path.GetExtension(path));
     }
 
     public static bool IsRemote(string src)

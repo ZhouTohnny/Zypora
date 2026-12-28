@@ -16,6 +16,7 @@ public partial class UpdateWindow : Window
         UpdateCenter? center = null)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeNative.ApplyTitleBarTheme(this, theme);
 
         _center = center;
 

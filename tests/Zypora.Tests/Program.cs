@@ -1701,6 +1701,63 @@ internal static class UpdateCenterTests
     }
 }
 
+internal static class EnhancementTests
+{
+    public static void Run()
+    {
+        T.Section("Enhancements");
+
+        // 1. 删除线 / 链接 / 任务列表 / 嵌套行内语法文本恒等
+        var md = string.Join("\r\n",
+            "# 标题",
+            "",
+            "普通 ~~删除线~~ 和 [Zypora](https://example.com) 链接",
+            "嵌套 **粗体含 *斜体* 与 `code`** 以及 ~~**粗删**~~",
+            "- [ ] 待办一",
+            "- [x] 已完成 **重点**",
+            "- [X] 大写已完成");
+        var doc = EditableRenderer.BuildPreview(md);
+        T.Eq("enhancements preview identity", md, EditableRenderer.ReadSource(doc));
+        T.Ok("task checkboxes rendered", RendererTests.Containers(doc).Count >= 3);
+
+        // 2. 任务列表勾选切换 & 回车延续
+        var (changed1, toggled1) = LineEditor.ToggleTaskAtLine("- [ ] buy milk\r\n- [x] done", 0);
+        T.Ok("toggle unchecked -> checked", changed1);
+        T.Eq("toggle unchecked text", "- [x] buy milk\r\n- [x] done", toggled1);
+
+        var (changed2, toggled2) = LineEditor.ToggleTaskAtLine(toggled1, 1);
+        T.Ok("toggle checked -> unchecked", changed2);
+        T.Eq("toggle checked text", "- [x] buy milk\r\n- [ ] done", toggled2);
+
+        var (handledTaskEnter, afterTaskEnter, _) = LineEditor.HandleListEnter("- [x] item1", "- [x] item1".Length);
+        T.Ok("task list enter handled", handledTaskEnter);
+        T.Eq("task list enter continues unchecked", "- [x] item1\r\n- [ ] ", afterTaskEnter);
+
+        // 3. 表格删除线清理
+        T.Eq("table clipboard strips strike", "hello", TableClipboard.CellText("~~hello~~"));
+
+        // 4. AppSettings 新字段 & 最近文件
+        var settings = new AppSettings { FontSize = 40 };
+        T.Eq("font size clamped max", 30.0, settings.ResolveFontSize());
+        settings.FontSize = 6;
+        T.Eq("font size clamped min", 12.0, settings.ResolveFontSize());
+        settings.AddRecentFile(@"C:\a.md", maxCount: 2);
+        settings.AddRecentFile(@"C:\b.md", maxCount: 2);
+        settings.AddRecentFile(@"C:\c.md", maxCount: 2);
+        T.Eq("recent files capped", 2, settings.RecentFiles!.Count);
+        T.Eq("recent files newest first", @"C:\c.md", settings.RecentFiles[0]);
+
+        // 5. Markdown 扩展名识别
+        T.Ok("md extension recognized", ImageSupport.IsMarkdownExtension("note.md"));
+        T.Ok("markdown extension recognized", ImageSupport.IsMarkdownExtension("doc.MARKDOWN"));
+        T.Ok("png not markdown", !ImageSupport.IsMarkdownExtension("a.png"));
+
+        // 6. PDF 导出包含行内样式 / 任务列表 / 链接 / 缺失图片占位
+        var pdfBytes = PdfExporter.Export(md + "\r\n\r\n![image 1](missing.png)");
+        T.Ok("enhanced pdf generated", pdfBytes.Length > 500 && pdfBytes[0] == '%' && pdfBytes[1] == 'P');
+    }
+}
+
 internal static class Program
 {
     [STAThread]
@@ -1726,6 +1783,7 @@ internal static class Program
         RunGroup("UpdateCenter", UpdateCenterTests.Run);
         RunGroup("ExternalFileChange", ExternalFileChangeTests.Run);
         RunGroup("Windows", WindowTests.Run);
+        RunGroup("Enhancements", EnhancementTests.Run);
         return T.Report();
     }
 

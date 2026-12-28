@@ -53,6 +53,10 @@ public sealed class RenderTheme
     public Brush GridLineStrong { get; init; } = Brushes.Gray;
     public Brush PlaceholderBg { get; init; } = Brushes.WhiteSmoke;
     public Brush Bullet { get; init; } = Brushes.Black;
+    public Brush LinkFg { get; init; } = Brushes.RoyalBlue;
+    public Brush StrikeFg { get; init; } = Brushes.Gray;
+    public Brush MatchBg { get; init; } = new SolidColorBrush(Color.FromRgb(0xFF, 0xF3, 0xA0));
+    public Brush CurrentMatchBg { get; init; } = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x47));
 
     public static readonly RenderTheme Light = new()
     {
@@ -68,6 +72,10 @@ public sealed class RenderTheme
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xA8)),
         PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF5)),
         Bullet = Brushes.Black,
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x15, 0x65, 0xC0)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x78, 0x78, 0x78)),
+        MatchBg = new SolidColorBrush(Color.FromRgb(0xFF, 0xF3, 0xA0)),
+        CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x47)),
     };
 
     public static readonly RenderTheme Dark = new()
@@ -84,6 +92,10 @@ public sealed class RenderTheme
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0x58, 0x58, 0x58)),
         PlaceholderBg = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)),
         Bullet = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xE8)),
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x6C, 0xB6, 0xFF)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88)),
+        MatchBg = new SolidColorBrush(Color.FromRgb(0x5C, 0x4D, 0x1F)),
+        CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0x9A, 0x5B, 0x13)),
     };
 
     // 护眼:豆沙绿底、深墨绿字
@@ -101,6 +113,10 @@ public sealed class RenderTheme
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0x7F, 0xA9, 0x88)),
         PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xC2, 0xE5, 0xC8)),
         Bullet = new SolidColorBrush(Color.FromRgb(0x2E, 0x3B, 0x2E)),
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x1F, 0x5B, 0x33)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x60, 0x74, 0x60)),
+        MatchBg = new SolidColorBrush(Color.FromRgb(0xE8, 0xE2, 0x96)),
+        CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0xE5, 0xA6, 0x4E)),
     };
 
     public static RenderTheme Of(AppTheme theme) => theme switch

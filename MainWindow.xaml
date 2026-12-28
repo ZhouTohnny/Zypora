@@ -194,6 +194,111 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+
+        <Style x:Key="StatusBarButton" TargetType="Button">
+            <Setter Property="Padding" Value="6,2"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource Br.Muted}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                CornerRadius="4" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Br.Hover}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource Br.Fg}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="SearchTextBox" TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource Br.PanelBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Br.Fg}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Br.Fg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Br.PanelBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5" SnapsToDevicePixels="True">
+                            <Grid>
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}"
+                                           Margin="9,0,6,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Br.Muted}" Opacity="0.65"
+                                           IsHitTestVisible="False" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Text" Value="">
+                                <Setter TargetName="Placeholder" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Br.CheckedFg}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 轻量主题化滚动条 -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="10"/>
+            <Setter Property="MinWidth" Value="10"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="Transparent" SnapsToDevicePixels="True">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True" Margin="1,2">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="ThumbBd" CornerRadius="4" Margin="1,0"
+                                                        Background="{DynamicResource Br.Muted}" Opacity="0.32" SnapsToDevicePixels="True"/>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbBd" Property="Opacity" Value="0.58"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="ThumbBd" Property="Opacity" Value="0.78"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <DockPanel>
@@ -204,8 +309,10 @@
                         <ContextMenu>
                             <MenuItem Header="新建窗口" InputGestureText="Ctrl+N" Click="OnNewWindow"/>
                             <MenuItem Header="打开…" InputGestureText="Ctrl+O" Click="OnOpen"/>
+                            <MenuItem x:Name="RecentFilesMenuItem" Header="最近打开"/>
                             <MenuItem x:Name="ReloadFileItem" Header="重新加载" Click="OnReloadFile" IsEnabled="False"/>
                             <MenuItem Header="保存" InputGestureText="Ctrl+S" Click="OnSave"/>
+                            <MenuItem Header="另存为…" InputGestureText="Ctrl+Shift+S" Click="OnSaveAs"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem Header="导出 PDF…" Click="OnExportPdf"/>
                         </ContextMenu>
@@ -221,12 +328,15 @@
                         <ContextMenu>
                             <MenuItem Header="一级标题" InputGestureText="Ctrl+1" Click="OnHeading1"/>
                             <MenuItem Header="二级标题" InputGestureText="Ctrl+2" Click="OnHeading2"/>
+                            <MenuItem Header="三级标题" InputGestureText="Ctrl+3" Click="OnHeading3"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem Header="加粗" InputGestureText="Ctrl+B" Click="OnBold"/>
                             <MenuItem Header="斜体" InputGestureText="Ctrl+I" Click="OnItalic"/>
+                            <MenuItem Header="删除线" InputGestureText="Ctrl+Shift+X" Click="OnStrikethrough"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem Header="无序列表" InputGestureText="Ctrl+Shift+7" Click="OnList"/>
                             <MenuItem Header="有序列表" Click="OnOrderedList"/>
+                            <MenuItem Header="任务列表" InputGestureText="Ctrl+Shift+L" Click="OnTaskList"/>
                             <MenuItem Header="引用" InputGestureText="Ctrl+Shift+O" Click="OnQuote"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem Header="行内代码" InputGestureText="Ctrl+K" Click="OnCode"/>
@@ -268,6 +378,9 @@
                             <MenuItem x:Name="VersionInfoItem" Header="版本" FontSize="12"
                                       Foreground="{DynamicResource Br.Muted}" IsHitTestVisible="False" Focusable="False"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
+                            <MenuItem x:Name="CenteredLayoutItem" Header="居中舒适宽度" IsCheckable="True" StaysOpenOnClick="True" Click="OnToggleCenteredLayout"/>
+                            <MenuItem x:Name="RelativeImageItem" Header="图片存至文档目录" IsCheckable="True" StaysOpenOnClick="True" Click="OnToggleRelativeImage"/>
+                            <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem x:Name="AutoUpdateItem" Header="自动更新" IsCheckable="True" StaysOpenOnClick="True" Click="OnToggleAutoUpdate"/>
                             <MenuItem x:Name="CheckUpdateItem" Header="检查更新…" Click="OnCheckUpdate"/>
                         </ContextMenu>
@@ -302,12 +415,10 @@
         </Border>
 
         <Border x:Name="FindBar" DockPanel.Dock="Top" Background="{DynamicResource Br.FindBg}" BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="0,0,0,1" Visibility="Collapsed">
-            <StackPanel Orientation="Horizontal" Margin="6,4">
-                <TextBox x:Name="FindBox" Width="200" VerticalContentAlignment="Center" Padding="4,3"
-                         Background="{DynamicResource Br.PanelBg}" Foreground="{DynamicResource Br.Fg}"
+            <StackPanel Orientation="Horizontal" Margin="8,5">
+                <TextBox x:Name="FindBox" Width="210" Tag="查找…" Style="{StaticResource SearchTextBox}"
                          TextChanged="OnFindTextChanged" KeyDown="OnFindKeyDown"/>
-                <TextBox x:Name="ReplaceBox" Width="180" Margin="6,0,0,0" VerticalContentAlignment="Center" Padding="4,3"
-                         Background="{DynamicResource Br.PanelBg}" Foreground="{DynamicResource Br.Fg}"
+                <TextBox x:Name="ReplaceBox" Width="190" Margin="6,0,0,0" Tag="替换…" Style="{StaticResource SearchTextBox}"
                          Visibility="Collapsed" KeyDown="OnReplaceKeyDown"/>
                 <CheckBox x:Name="CaseBox" Content="Aa" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Br.Fg}" Click="OnFindOptionChanged"/>
                 <CheckBox x:Name="WholeWordBox" Content="全词" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource Br.Fg}" Click="OnFindOptionChanged"/>
@@ -319,6 +430,22 @@
                 <TextBlock x:Name="MatchLabel" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{DynamicResource Br.Muted}"/>
                 <Button Content="✕" Style="{StaticResource ToolbarButton}" Click="OnFindClose"/>
             </StackPanel>
+        </Border>
+
+        <Border x:Name="StatusBarBorder" DockPanel.Dock="Bottom" Background="{DynamicResource Br.PanelBg}"
+                BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="0,1,0,0" Padding="12,3">
+            <DockPanel LastChildFill="False">
+                <TextBlock x:Name="StatusFileText" DockPanel.Dock="Left" VerticalAlignment="Center"
+                           FontSize="12" Foreground="{DynamicResource Br.Muted}" Text="未命名"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusStatsText" VerticalAlignment="Center" FontSize="12"
+                               Foreground="{DynamicResource Br.Muted}" Margin="0,0,10,0"/>
+                    <Button x:Name="StatusLayoutButton" Content="居中" Style="{StaticResource StatusBarButton}"
+                            ToolTip="切换居中舒适宽度 / 满宽" Click="OnToggleCenteredLayout"/>
+                    <Button x:Name="StatusZoomButton" Content="100%" Style="{StaticResource StatusBarButton}"
+                            ToolTip="点击重置字号 (Ctrl+滚轮 / Ctrl+± 缩放)" Click="OnResetZoom"/>
+                </StackPanel>
+            </DockPanel>
         </Border>
 
         <Grid>

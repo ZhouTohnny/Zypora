@@ -16,10 +16,36 @@ public sealed class AppSettings
     // 后台预下载完成后,退出时自动安装更新(默认开启)
     public bool AutoUpdate { get; set; } = true;
 
+    // 正文字号(默认 16,范围 12~30)
+    public double FontSize { get; set; } = 16;
+
+    // 舒适居中排版(宽屏下限制正文最大宽度)
+    public bool CenteredLayout { get; set; } = true;
+
+    // 图片优先保存到文档同级 assets/ 目录并使用相对路径(便于携带与分享)
+    public bool SaveImagesRelativeToDoc { get; set; } = true;
+
+    // 最近打开的文件列表(最多保留 10 条)
+    public List<string>? RecentFiles { get; set; }
+
     public AppTheme ResolveTheme() =>
         string.IsNullOrWhiteSpace(Theme)
             ? (DarkMode ? AppTheme.Dark : AppTheme.Light)
             : AppThemeCodes.Parse(Theme);
+
+    public double ResolveFontSize() => Math.Clamp(FontSize <= 0 ? 16 : FontSize, 12, 30);
+
+    public void AddRecentFile(string path, int maxCount = 10)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        RecentFiles ??= new List<string>();
+        RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        RecentFiles.Insert(0, path);
+        if (RecentFiles.Count > maxCount)
+        {
+            RecentFiles.RemoveRange(maxCount, RecentFiles.Count - maxCount);
+        }
+    }
 }
 
 public static class SettingsStore

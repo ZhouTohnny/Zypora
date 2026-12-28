@@ -19,9 +19,10 @@ public partial class ConfirmWindow : Window
     public ConfirmResult Result => _result;
 
     public ConfirmWindow(AppTheme theme, string headline, string message,
-        string primaryText, string? secondaryText = null, string cancelText = "取消")
+        string primaryText, string? secondaryText = null, string? cancelText = "取消")
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeNative.ApplyTitleBarTheme(this, theme);
 
         var c = ChromeTheme.Of(theme);
         Resources["Br.WindowBg"] = new SolidColorBrush(c.WindowBg);
@@ -36,12 +37,15 @@ public partial class ConfirmWindow : Window
         HeadlineText.Text = headline;
         MessageText.Text = message;
 
-        AddButton(primaryText, ConfirmResult.Primary, accent: true, isDefault: true, isCancel: false);
+        AddButton(primaryText, ConfirmResult.Primary, accent: true, isDefault: true, isCancel: cancelText == null);
         if (secondaryText != null)
         {
             AddButton(secondaryText, ConfirmResult.Secondary, accent: false, isDefault: false, isCancel: false);
         }
-        AddButton(cancelText, ConfirmResult.Cancel, accent: false, isDefault: false, isCancel: true);
+        if (cancelText != null)
+        {
+            AddButton(cancelText, ConfirmResult.Cancel, accent: false, isDefault: false, isCancel: true);
+        }
     }
 
     public static ConfirmResult Ask(Window owner, AppTheme theme, string headline, string message,
@@ -53,6 +57,15 @@ public partial class ConfirmWindow : Window
         };
         dlg.ShowDialog();
         return dlg.Result;
+    }
+
+    public static void Alert(Window owner, AppTheme theme, string headline, string message, string okText = "确定")
+    {
+        var dlg = new ConfirmWindow(theme, headline, message, okText, secondaryText: null, cancelText: null)
+        {
+            Owner = owner,
+        };
+        dlg.ShowDialog();
     }
 
     private void AddButton(string text, ConfirmResult result, bool accent, bool isDefault, bool isCancel)
