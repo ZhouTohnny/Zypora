@@ -794,7 +794,7 @@ internal static class AppInfoTests
         T.Section("App info");
         var asm = typeof(Zypora.MainWindow).Assembly;
         var ver = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        T.Ok("app version is 1.2.5", ver != null && ver.StartsWith("1.2.5"), "ver=" + ver);
+        T.Ok("app version is 1.3.0", ver != null && ver.StartsWith("1.3.0"), "ver=" + ver);
 
         T.Eq("version suffix strips hash", " v1.1.3", AppInfo.VersionSuffix("1.1.3+bcf662f"));
         T.Eq("version suffix plain", " v1.1.3", AppInfo.VersionSuffix("1.1.3"));
@@ -883,8 +883,8 @@ internal static class ThemeTests
         var light = ChromeTheme.Of(AppTheme.Light);
         var dark = ChromeTheme.Of(AppTheme.Dark);
         var eye = ChromeTheme.Of(AppTheme.Eye);
-        T.Eq("chrome light window", (Color)ColorConverter.ConvertFromString("#F4F4F4"), light.WindowBg);
-        T.Eq("chrome dark editor bg", (Color)ColorConverter.ConvertFromString("#1E1E1E"), dark.EditorBg);
+        T.Eq("chrome light window", (Color)ColorConverter.ConvertFromString("#F5F6F8"), light.WindowBg);
+        T.Eq("chrome dark editor bg", (Color)ColorConverter.ConvertFromString("#16181D"), dark.EditorBg);
         T.Eq("chrome eye editor bg", (Color)ColorConverter.ConvertFromString("#C7EDCC"), eye.EditorBg);
         T.Eq("chrome eye panel", (Color)ColorConverter.ConvertFromString("#D6F0D9"), eye.PanelBg);
         T.Ok("chrome editors differ", light.EditorBg != dark.EditorBg && dark.EditorBg != eye.EditorBg && light.EditorBg != eye.EditorBg);
@@ -1255,8 +1255,7 @@ internal static class WindowTests
         var templateRoot = menuTemplate?.LoadContent() as DependencyObject;
         T.Ok("menu template has toggle switch track", ContainsNamedBorder(templateRoot, "SwitchTrack"));
 
-        var toolbar = (Border)w.FindName("ToolbarBorder");
-        var toolbarPanel = (Panel)toolbar.Child;
+        var toolbarPanel = (Panel)settingsButton.Parent;
         var updateBadge = (FrameworkElement)w.FindName("UpdateStatusBadge");
         int gearIdx = toolbarPanel.Children.IndexOf(settingsButton);
         int badgeIdx = toolbarPanel.Children.IndexOf(updateBadge);

@@ -146,10 +146,10 @@ public static class EditableRenderer
     {
         var dot = new System.Windows.Shapes.Ellipse
         {
-            Width = 6,
-            Height = 6,
+            Width = 5.5,
+            Height = 5.5,
             Fill = t.Bullet,
-            Margin = new Thickness(0, 0, 7, 0),
+            Margin = new Thickness(4, 0, 8, 0),
         };
         return new InlineUIContainer(dot) { BaselineAlignment = BaselineAlignment.Center };
     }
@@ -193,7 +193,8 @@ public static class EditableRenderer
         {
             FontFamily = new FontFamily(Body),
             FontSize = baseFontSize,
-            PagePadding = new Thickness(40, 28, 40, 40),
+            LineHeight = Math.Round(baseFontSize * 1.72),
+            PagePadding = new Thickness(40, 32, 40, 48),
             Foreground = theme.Text,
         };
 
@@ -263,7 +264,7 @@ public static class EditableRenderer
     private static void FlushCode(FlowDocument doc, string openLine, List<string> codeLines, string? closeLine, bool preview, RenderTheme t, double codeSize)
     {
         double fenceSize = preview ? 1 : codeSize;
-        doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(12, preview ? 4 : 8, 12, 0), new Thickness(0, 6, 0, 0), fenceSize, t));
+        doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(16, preview ? 8 : 10, 16, 0), new Thickness(0, 8, 0, 0), fenceSize, t));
 
         for (int i = 0; i < codeLines.Count; i++)
         {
@@ -271,15 +272,15 @@ public static class EditableRenderer
             doc.Blocks.Add(CodeParagraph(
                 codeLines[i],
                 new Run(codeLines[i]) { Foreground = t.CodeFg },
-                new Thickness(12, 0, 12, last ? (preview ? 4 : 8) : 0),
-                new Thickness(0, 0, 0, last && !preview ? 6 : 0),
+                new Thickness(16, 1, 16, last ? (preview ? 8 : 10) : 1),
+                new Thickness(0, 0, 0, last && !preview ? 8 : 0),
                 codeSize,
                 t));
         }
 
         if (closeLine != null)
         {
-            doc.Blocks.Add(CodeParagraph(closeLine, Marker(closeLine, preview, t), new Thickness(12, 0, 12, preview ? 4 : 8), new Thickness(0, 0, 0, 6), fenceSize, t));
+            doc.Blocks.Add(CodeParagraph(closeLine, Marker(closeLine, preview, t), new Thickness(16, 0, 16, preview ? 8 : 10), new Thickness(0, 0, 0, 8), fenceSize, t));
         }
     }
 
@@ -310,7 +311,7 @@ public static class EditableRenderer
             return ip;
         }
 
-        var p = new Paragraph { Margin = new Thickness(0, 3, 0, 3) };
+        var p = new Paragraph { Margin = new Thickness(0, 4, 0, 7) };
 
         int leadLen = line.Length - trimmed.Length;
         if (leadLen > 0)
@@ -326,9 +327,9 @@ public static class EditableRenderer
             double size = hash switch
             {
                 1 => baseFontSize * 1.875,
-                2 => baseFontSize * 1.5,
-                3 => baseFontSize * 1.25,
-                4 => baseFontSize * 1.125,
+                2 => baseFontSize * 1.45,
+                3 => baseFontSize * 1.22,
+                4 => baseFontSize * 1.1,
                 _ => baseFontSize,
             };
             int markerLen = hash < trimmed.Length ? hash + 1 : hash;
@@ -337,6 +338,19 @@ public static class EditableRenderer
             p.FontSize = size;
             p.FontWeight = FontWeights.SemiBold;
             p.Foreground = t.HeadingFg;
+            p.Margin = hash switch
+            {
+                1 => new Thickness(0, 18, 0, 12),
+                2 => new Thickness(0, 16, 0, 8),
+                3 => new Thickness(0, 12, 0, 6),
+                _ => new Thickness(0, 8, 0, 4),
+            };
+            if (preview && hash == 1)
+            {
+                p.Padding = new Thickness(0, 0, 0, 6);
+                p.BorderBrush = t.RuleLine;
+                p.BorderThickness = new Thickness(0, 0, 0, 1);
+            }
             p.Inlines.Add(Marker(marker, preview, t));
             AppendInlineMarkdown(p, content, preview, t);
             return p;
@@ -345,9 +359,11 @@ public static class EditableRenderer
         // Quote
         if (trimmed.StartsWith(">"))
         {
+            p.Background = preview ? t.QuoteBg : Brushes.Transparent;
             p.BorderBrush = t.QuoteLine;
             p.BorderThickness = new Thickness(3, 0, 0, 0);
-            p.Padding = new Thickness(12, 4, 0, 4);
+            p.Padding = new Thickness(14, 7, 12, 7);
+            p.Margin = new Thickness(0, 5, 0, 5);
             p.Foreground = t.QuoteFg;
             p.Inlines.Add(Marker(">", preview, t));
             AppendInlineMarkdown(p, trimmed.Substring(1), preview, t);
@@ -600,11 +616,11 @@ public static class EditableRenderer
 
             var border = new Border
             {
-                // 透明背景让单元格留白区域也能命中鼠标(否则右键菜单只在文字上才响应)
-                Background = Brushes.Transparent,
+                // 透明背景让单元格留白区域也能命中鼠标(表头使用柔和底色增强层次)
+                Background = header ? t.TableHeaderBg : Brushes.Transparent,
                 BorderBrush = header ? t.GridLineStrong : t.GridLine,
-                BorderThickness = header ? new Thickness(0, 0, 1, 2) : new Thickness(0, 0, 1, 1),
-                Padding = new Thickness(8, 4, 8, 4),
+                BorderThickness = header ? new Thickness(0, 0, 1, 1.5) : new Thickness(0, 0, 1, 1),
+                Padding = new Thickness(10, 6, 10, 6),
                 Child = cellText,
             };
             var cellInfo = new TableCellInfo(model, rowIndex, c, text, border, tableCells);

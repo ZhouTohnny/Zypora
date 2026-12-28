@@ -379,8 +379,7 @@ public partial class MainWindow : Window
     private void UpdateChrome()
     {
         UpdateModeMenu();
-        ModeMenuButton.Content = (_mode == ViewMode.Raw ? "原生" : "预览") + " ▾";
-        ThemeMenuButton.Content = AppThemeCodes.Label(_theme) + " ▾";
+        ThemeLabelText.Text = AppThemeCodes.Label(_theme) + " ▾";
 
         if (_currentFile == null)
         {
@@ -432,40 +431,20 @@ public partial class MainWindow : Window
         StatusZoomButton.Content = $"{(int)Math.Round(_fontSize / 16.0 * 100)}%";
     }
 
-    // ---- 模式下拉(预览 / 原生 / 阅读) ----
+    // ---- 分段视图切换(预览 / 原生 / 阅读) ----
 
-    private void OnModeMenu(object sender, RoutedEventArgs e)
-    {
-        var cm = ModeMenuButton.ContextMenu;
-        if (cm == null) return;
-        cm.PlacementTarget = ModeMenuButton;
-        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        cm.IsOpen = true;
-    }
+    private void OnModePreviewTab(object sender, RoutedEventArgs e) => SetMode(ViewMode.Preview);
 
-    private void OnSelectMode(object sender, RoutedEventArgs e)
-    {
-        if (sender is not System.Windows.Controls.MenuItem item || item.Tag is not string tag) return;
+    private void OnModeRawTab(object sender, RoutedEventArgs e) => SetMode(ViewMode.Raw);
 
-        switch (tag)
-        {
-            case "raw":
-                SetMode(ViewMode.Raw);
-                break;
-            case "read":
-                EnterReadingMode();
-                break;
-            default:
-                SetMode(ViewMode.Preview);
-                break;
-        }
-    }
+    private void OnModeReadTab(object sender, RoutedEventArgs e) => EnterReadingMode();
 
     private void UpdateModeMenu()
     {
-        MarkMenuItem(ModePreviewItem, _mode == ViewMode.Preview, "预览");
-        MarkMenuItem(ModeRawItem, _mode == ViewMode.Raw, "原生");
-        MarkMenuItem(ModeReadItem, false, "阅读");
+        if (ModePreviewTab == null) return;
+        ModePreviewTab.IsChecked = !_reading && _mode == ViewMode.Preview;
+        ModeRawTab.IsChecked = !_reading && _mode == ViewMode.Raw;
+        ModeReadTab.IsChecked = _reading;
     }
 
     private static void MarkMenuItem(System.Windows.Controls.MenuItem item, bool current, string label)
@@ -722,7 +701,7 @@ public partial class MainWindow : Window
         MarkMenuItem(ThemeLightItem, _theme == AppTheme.Light, AppThemeCodes.Label(AppTheme.Light));
         MarkMenuItem(ThemeDarkItem, _theme == AppTheme.Dark, AppThemeCodes.Label(AppTheme.Dark));
         MarkMenuItem(ThemeEyeItem, _theme == AppTheme.Eye, AppThemeCodes.Label(AppTheme.Eye));
-        ThemeMenuButton.Content = AppThemeCodes.Label(_theme) + " ▾";
+        ThemeLabelText.Text = AppThemeCodes.Label(_theme) + " ▾";
     }
 
     private void ApplyTheme()
@@ -1749,9 +1728,10 @@ public partial class MainWindow : Window
 
     private void ClearTableSelection()
     {
+        var headerBg = RenderTheme.Of(_theme).TableHeaderBg;
         foreach (var border in _highlightedCells)
         {
-            border.Background = Brushes.Transparent;
+            border.Background = border.Tag is TableCellInfo { RowIndex: 0 } ? headerBg : Brushes.Transparent;
         }
         _highlightedCells.Clear();
         _selectedTableText = null;
@@ -1972,6 +1952,7 @@ public partial class MainWindow : Window
     private void ShowFind(bool replace)
     {
         FindBar.Visibility = Visibility.Visible;
+        ReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
         ReplaceBox.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
         ReplaceButton.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
         ReplaceAllButton.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;

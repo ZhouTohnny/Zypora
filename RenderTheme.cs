@@ -44,6 +44,7 @@ public sealed class RenderTheme
     public Brush Text { get; init; } = Brushes.Black;
     public Brush HeadingFg { get; init; } = Brushes.Black;
     public Brush QuoteFg { get; init; } = Brushes.Gray;
+    public Brush QuoteBg { get; init; } = Brushes.Transparent;
     public Brush QuoteLine { get; init; } = Brushes.SteelBlue;
     public Brush RuleLine { get; init; } = Brushes.LightGray;
     public Brush CodeBg { get; init; } = Brushes.WhiteSmoke;
@@ -51,6 +52,7 @@ public sealed class RenderTheme
     public Brush Faint { get; init; } = Brushes.LightGray;
     public Brush GridLine { get; init; } = Brushes.LightGray;
     public Brush GridLineStrong { get; init; } = Brushes.Gray;
+    public Brush TableHeaderBg { get; init; } = Brushes.WhiteSmoke;
     public Brush PlaceholderBg { get; init; } = Brushes.WhiteSmoke;
     public Brush Bullet { get; init; } = Brushes.Black;
     public Brush LinkFg { get; init; } = Brushes.RoyalBlue;
@@ -60,40 +62,44 @@ public sealed class RenderTheme
 
     public static readonly RenderTheme Light = new()
     {
-        Text = new SolidColorBrush(Color.FromRgb(0x28, 0x28, 0x28)),
-        HeadingFg = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E)),
-        QuoteFg = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x55)),
-        QuoteLine = new SolidColorBrush(Color.FromRgb(0x15, 0x65, 0xC0)),
-        RuleLine = new SolidColorBrush(Color.FromRgb(0xD0, 0xD0, 0xD0)),
-        CodeBg = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)),
-        CodeFg = new SolidColorBrush(Color.FromRgb(0xC8, 0x28, 0x28)),
-        Faint = new SolidColorBrush(Color.FromRgb(0xB8, 0xB8, 0xB8)),
-        GridLine = new SolidColorBrush(Color.FromRgb(0xD5, 0xD5, 0xD5)),
-        GridLineStrong = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xA8)),
-        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF5)),
-        Bullet = Brushes.Black,
-        LinkFg = new SolidColorBrush(Color.FromRgb(0x15, 0x65, 0xC0)),
-        StrikeFg = new SolidColorBrush(Color.FromRgb(0x78, 0x78, 0x78)),
-        MatchBg = new SolidColorBrush(Color.FromRgb(0xFF, 0xF3, 0xA0)),
-        CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0xFF, 0xB3, 0x47)),
+        Text = new SolidColorBrush(Color.FromRgb(0x24, 0x29, 0x2F)),
+        HeadingFg = new SolidColorBrush(Color.FromRgb(0x11, 0x18, 0x27)),
+        QuoteFg = new SolidColorBrush(Color.FromRgb(0x57, 0x60, 0x6A)),
+        QuoteBg = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFA)),
+        QuoteLine = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
+        RuleLine = new SolidColorBrush(Color.FromRgb(0xE5, 0xE7, 0xEB)),
+        CodeBg = new SolidColorBrush(Color.FromRgb(0xF3, 0xF4, 0xF6)),
+        CodeFg = new SolidColorBrush(Color.FromRgb(0xC2, 0x30, 0x30)),
+        Faint = new SolidColorBrush(Color.FromRgb(0xB8, 0xC0, 0xCC)),
+        GridLine = new SolidColorBrush(Color.FromRgb(0xE2, 0xE6, 0xEC)),
+        GridLineStrong = new SolidColorBrush(Color.FromRgb(0xC8, 0xCF, 0xD8)),
+        TableHeaderBg = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFA)),
+        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xF6, 0xF8, 0xFA)),
+        Bullet = new SolidColorBrush(Color.FromRgb(0x4B, 0x55, 0x63)),
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x8C, 0x95, 0x9F)),
+        MatchBg = new SolidColorBrush(Color.FromRgb(0xFE, 0xF0, 0x8A)),
+        CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0xFB, 0x92, 0x3C)),
     };
 
     public static readonly RenderTheme Dark = new()
     {
-        Text = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xE8)),
-        HeadingFg = new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF2)),
-        QuoteFg = new SolidColorBrush(Color.FromRgb(0xB0, 0xB0, 0xB0)),
-        QuoteLine = new SolidColorBrush(Color.FromRgb(0x4C, 0x9A, 0xFF)),
-        RuleLine = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3A)),
-        CodeBg = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)),
-        CodeFg = new SolidColorBrush(Color.FromRgb(0xE0, 0x6C, 0x75)),
-        Faint = new SolidColorBrush(Color.FromRgb(0x6E, 0x6E, 0x6E)),
-        GridLine = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3A)),
-        GridLineStrong = new SolidColorBrush(Color.FromRgb(0x58, 0x58, 0x58)),
-        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)),
-        Bullet = new SolidColorBrush(Color.FromRgb(0xE8, 0xE8, 0xE8)),
-        LinkFg = new SolidColorBrush(Color.FromRgb(0x6C, 0xB6, 0xFF)),
-        StrikeFg = new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0x88)),
+        Text = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3)),
+        HeadingFg = new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC)),
+        QuoteFg = new SolidColorBrush(Color.FromRgb(0x9C, 0xA3, 0xAF)),
+        QuoteBg = new SolidColorBrush(Color.FromRgb(0x1D, 0x21, 0x2A)),
+        QuoteLine = new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA)),
+        RuleLine = new SolidColorBrush(Color.FromRgb(0x2A, 0x2F, 0x3A)),
+        CodeBg = new SolidColorBrush(Color.FromRgb(0x22, 0x26, 0x30)),
+        CodeFg = new SolidColorBrush(Color.FromRgb(0xF4, 0x72, 0x86)),
+        Faint = new SolidColorBrush(Color.FromRgb(0x6E, 0x76, 0x81)),
+        GridLine = new SolidColorBrush(Color.FromRgb(0x2D, 0x33, 0x40)),
+        GridLineStrong = new SolidColorBrush(Color.FromRgb(0x47, 0x51, 0x64)),
+        TableHeaderBg = new SolidColorBrush(Color.FromRgb(0x1F, 0x24, 0x2E)),
+        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0x22, 0x26, 0x30)),
+        Bullet = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x7D, 0x85, 0x90)),
         MatchBg = new SolidColorBrush(Color.FromRgb(0x5C, 0x4D, 0x1F)),
         CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0x9A, 0x5B, 0x13)),
     };
@@ -101,20 +107,22 @@ public sealed class RenderTheme
     // 护眼:豆沙绿底、深墨绿字
     public static readonly RenderTheme Eye = new()
     {
-        Text = new SolidColorBrush(Color.FromRgb(0x2E, 0x3B, 0x2E)),
-        HeadingFg = new SolidColorBrush(Color.FromRgb(0x24, 0x30, 0x24)),
-        QuoteFg = new SolidColorBrush(Color.FromRgb(0x4A, 0x5A, 0x4A)),
-        QuoteLine = new SolidColorBrush(Color.FromRgb(0x4E, 0x8C, 0x5A)),
-        RuleLine = new SolidColorBrush(Color.FromRgb(0xA8, 0xCB, 0xAE)),
-        CodeBg = new SolidColorBrush(Color.FromRgb(0xBC, 0xE3, 0xC2)),
-        CodeFg = new SolidColorBrush(Color.FromRgb(0xA0, 0x30, 0x30)),
-        Faint = new SolidColorBrush(Color.FromRgb(0x8F, 0xAE, 0x95)),
-        GridLine = new SolidColorBrush(Color.FromRgb(0xA8, 0xCB, 0xAE)),
-        GridLineStrong = new SolidColorBrush(Color.FromRgb(0x7F, 0xA9, 0x88)),
-        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xC2, 0xE5, 0xC8)),
-        Bullet = new SolidColorBrush(Color.FromRgb(0x2E, 0x3B, 0x2E)),
-        LinkFg = new SolidColorBrush(Color.FromRgb(0x1F, 0x5B, 0x33)),
-        StrikeFg = new SolidColorBrush(Color.FromRgb(0x60, 0x74, 0x60)),
+        Text = new SolidColorBrush(Color.FromRgb(0x24, 0x33, 0x26)),
+        HeadingFg = new SolidColorBrush(Color.FromRgb(0x1A, 0x28, 0x1C)),
+        QuoteFg = new SolidColorBrush(Color.FromRgb(0x44, 0x59, 0x47)),
+        QuoteBg = new SolidColorBrush(Color.FromRgb(0xBD, 0xE5, 0xC3)),
+        QuoteLine = new SolidColorBrush(Color.FromRgb(0x2E, 0x7D, 0x4F)),
+        RuleLine = new SolidColorBrush(Color.FromRgb(0xA6, 0xCA, 0xAC)),
+        CodeBg = new SolidColorBrush(Color.FromRgb(0xB8, 0xE0, 0xBE)),
+        CodeFg = new SolidColorBrush(Color.FromRgb(0x9E, 0x2E, 0x2E)),
+        Faint = new SolidColorBrush(Color.FromRgb(0x88, 0xA8, 0x8E)),
+        GridLine = new SolidColorBrush(Color.FromRgb(0xA6, 0xCA, 0xAC)),
+        GridLineStrong = new SolidColorBrush(Color.FromRgb(0x7D, 0xA7, 0x85)),
+        TableHeaderBg = new SolidColorBrush(Color.FromRgb(0xBC, 0xE4, 0xC2)),
+        PlaceholderBg = new SolidColorBrush(Color.FromRgb(0xBC, 0xE4, 0xC2)),
+        Bullet = new SolidColorBrush(Color.FromRgb(0x3B, 0x56, 0x3F)),
+        LinkFg = new SolidColorBrush(Color.FromRgb(0x1D, 0x63, 0x3A)),
+        StrikeFg = new SolidColorBrush(Color.FromRgb(0x5C, 0x72, 0x5F)),
         MatchBg = new SolidColorBrush(Color.FromRgb(0xE8, 0xE2, 0x96)),
         CurrentMatchBg = new SolidColorBrush(Color.FromRgb(0xE5, 0xA6, 0x4E)),
     };
