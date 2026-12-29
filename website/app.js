@@ -80,52 +80,84 @@
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
+  async function applyReleaseData({ tag, name, publishedAt, htmlUrl, setup, zip, sha256 }) {
+    const navVer = document.getElementById('nav-version');
+    const heroMeta = document.getElementById('hero-meta');
+    const changelogVer = document.getElementById('changelog-version');
+    const changelogDate = document.getElementById('changelog-date');
+    const allLink = document.getElementById('all-releases-link');
+
+    if (navVer) navVer.textContent = tag;
+    if (heroMeta) heroMeta.textContent = `${tag} · Windows 10 / 11 (64位) · 免费开源`;
+    if (changelogVer) changelogVer.textContent = name || `Zypora ${tag}`;
+    if (changelogDate && publishedAt) {
+      changelogDate.textContent = publishedAt.slice(0, 10);
+    }
+    if (allLink && htmlUrl) allLink.href = htmlUrl;
+
+    const btnSetup = document.getElementById('btn-setup');
+    const btnSetupLabel = document.getElementById('btn-setup-label');
+    const btnSetupSub = document.getElementById('btn-setup-sub');
+    const btnPortable = document.getElementById('btn-portable');
+    const btnPortableSub = document.getElementById('btn-portable-sub');
+
+    if (setup && btnSetup) {
+      btnSetup.href = setup.url;
+      if (btnSetupLabel) btnSetupLabel.textContent = `下载 Windows 安装版 (${tag})`;
+      if (btnSetupSub) btnSetupSub.textContent = `${formatSize(setup.size)} · 自动关联 .md · 创建快捷方式`;
+    } else if (zip && btnSetup) {
+      btnSetup.href = zip.url;
+      if (btnSetupLabel) btnSetupLabel.textContent = `下载 Windows 版 (${tag})`;
+      if (btnSetupSub) btnSetupSub.textContent = `${formatSize(zip.size)} · 解压双击即可运行`;
+    }
+
+    if (zip && btnPortable) {
+      btnPortable.href = zip.url;
+      if (btnPortableSub) btnPortableSub.textContent = `${formatSize(zip.size)} · 解压即运行 · 无需安装`;
+    }
+
+    if (sha256) {
+      const shaRow = document.getElementById('sha-row');
+      const shaVal = document.getElementById('sha-value');
+      if (shaVal) shaVal.textContent = sha256;
+      if (shaRow) shaRow.hidden = false;
+    }
+  }
+
   async function syncLatestRelease() {
+    // 优先走同域 Cloudflare Pages Function 代理（国内免代理直连 + 高速下载中转）
+    try {
+      const proxyRes = await fetch('/api/latest');
+      if (proxyRes.ok) {
+        const ct = proxyRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await proxyRes.json();
+          if (data && data.tag) {
+            applyReleaseData(data);
+            return;
+          }
+        }
+      }
+    } catch {}
+
+    // 回退到 GitHub Releases API（GitHub Pages 静态托管或本地预览时使用）
     try {
       const res = await fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json' } });
       if (!res.ok) return;
       const rel = await res.json();
-      const tag = rel.tag_name || 'v1.3.0';
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
-
       const setupAsset = assets.find(a => /setup.*\.exe$/i.test(a.name)) || assets.find(a => /\.exe$/i.test(a.name));
       const zipAsset = assets.find(a => /\.zip$/i.test(a.name));
 
-      const navVer = document.getElementById('nav-version');
-      const heroMeta = document.getElementById('hero-meta');
-      const changelogVer = document.getElementById('changelog-version');
-      const changelogDate = document.getElementById('changelog-date');
-      const allLink = document.getElementById('all-releases-link');
-
-      if (navVer) navVer.textContent = tag;
-      if (heroMeta) heroMeta.textContent = `${tag} · Windows 10 / 11 (64位) · 免费开源`;
-      if (changelogVer) changelogVer.textContent = rel.name || `Zypora ${tag}`;
-      if (changelogDate && rel.published_at) {
-        changelogDate.textContent = rel.published_at.slice(0, 10);
-      }
-      if (allLink && rel.html_url) allLink.href = rel.html_url;
-
-      const btnSetup = document.getElementById('btn-setup');
-      const btnSetupLabel = document.getElementById('btn-setup-label');
-      const btnSetupSub = document.getElementById('btn-setup-sub');
-      const btnPortable = document.getElementById('btn-portable');
-      const btnPortableSub = document.getElementById('btn-portable-sub');
-
-      if (setupAsset && btnSetup) {
-        btnSetup.href = setupAsset.browser_download_url;
-        if (btnSetupLabel) btnSetupLabel.textContent = `下载 Windows 安装版 (${tag})`;
-        if (btnSetupSub) btnSetupSub.textContent = `${formatSize(setupAsset.size)} · 自动关联 .md · 创建快捷方式`;
-      } else if (zipAsset && btnSetup) {
-        // 若尚未上传 Setup.exe，主按钮自动回退为 zip，避免 404
-        btnSetup.href = zipAsset.browser_download_url;
-        if (btnSetupLabel) btnSetupLabel.textContent = `下载 Windows 版 (${tag})`;
-        if (btnSetupSub) btnSetupSub.textContent = `${formatSize(zipAsset.size)} · 解压双击即可运行`;
-      }
-
-      if (zipAsset && btnPortable) {
-        btnPortable.href = zipAsset.browser_download_url;
-        if (btnPortableSub) btnPortableSub.textContent = `${formatSize(zipAsset.size)} · 解压即运行 · 无需安装`;
-      }
+      applyReleaseData({
+        tag: rel.tag_name || 'v1.3.0',
+        name: rel.name || `Zypora ${rel.tag_name || 'v1.3.0'}`,
+        publishedAt: rel.published_at || '',
+        htmlUrl: rel.html_url || '',
+        setup: setupAsset ? { name: setupAsset.name, size: setupAsset.size, url: setupAsset.browser_download_url } : null,
+        zip: zipAsset ? { name: zipAsset.name, size: zipAsset.size, url: zipAsset.browser_download_url } : null,
+        sha256: '',
+      });
     } catch {
       // 离线或受限时保持默认静态链接
     }
