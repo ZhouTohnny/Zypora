@@ -585,9 +585,16 @@
                          HorizontalScrollBarVisibility="Disabled"
                          FontFamily="Microsoft YaHei UI"
                          FontSize="16"
-                         Padding="40,28"
+                         Padding="0"
                          BorderThickness="0"
-                         TextChanged="OnTextChanged"/>
+                         TextChanged="OnTextChanged">
+                <RichTextBox.Resources>
+                    <!-- 消除 WPF 回车新建段落时的默认 16px 上下大边距闪烁 -->
+                    <Style TargetType="Paragraph">
+                        <Setter Property="Margin" Value="0"/>
+                    </Style>
+                </RichTextBox.Resources>
+            </RichTextBox>
 
             <!-- 右上角悬浮查找/替换卡片 -->
             <Border x:Name="FindBar" HorizontalAlignment="Right" VerticalAlignment="Top"

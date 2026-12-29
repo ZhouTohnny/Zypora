@@ -44,17 +44,19 @@ public static class EditableRenderer
     public static FlowDocument BuildRaw(string markdown, RenderTheme? theme = null, double baseFontSize = 16)
     {
         var t = theme ?? RenderTheme.Light;
+        double rawSize = Math.Max(11, baseFontSize - 2);
         var doc = new FlowDocument
         {
             FontFamily = new FontFamily(Mono),
-            FontSize = Math.Max(11, baseFontSize - 2),
+            FontSize = rawSize,
+            LineHeight = Math.Round(rawSize * 1.55),
             PagePadding = new Thickness(40, 28, 40, 40),
             Foreground = t.Text,
         };
 
         if (string.IsNullOrEmpty(markdown))
         {
-            doc.Blocks.Add(new Paragraph());
+            doc.Blocks.Add(new Paragraph { Margin = new Thickness(0) });
             return doc;
         }
 
@@ -193,14 +195,14 @@ public static class EditableRenderer
         {
             FontFamily = new FontFamily(Body),
             FontSize = baseFontSize,
-            LineHeight = Math.Round(baseFontSize * 1.72),
-            PagePadding = new Thickness(40, 32, 40, 48),
+            LineHeight = Math.Round(baseFontSize * 1.62),
+            PagePadding = new Thickness(40, 28, 40, 44),
             Foreground = theme.Text,
         };
 
         if (string.IsNullOrEmpty(markdown))
         {
-            doc.Blocks.Add(new Paragraph());
+            doc.Blocks.Add(EmptyParagraph(baseFontSize));
             return doc;
         }
 
@@ -246,7 +248,7 @@ public static class EditableRenderer
 
             if (line.Length == 0)
             {
-                doc.Blocks.Add(new Paragraph());
+                doc.Blocks.Add(EmptyParagraph(baseFontSize));
                 continue;
             }
 
@@ -261,10 +263,19 @@ public static class EditableRenderer
         return doc;
     }
 
+    private static Paragraph EmptyParagraph(double baseFontSize) => new()
+    {
+        Margin = new Thickness(0),
+        LineHeight = Math.Round(baseFontSize * 1.15),
+    };
+
     private static void FlushCode(FlowDocument doc, string openLine, List<string> codeLines, string? closeLine, bool preview, RenderTheme t, double codeSize)
     {
         double fenceSize = preview ? 1 : codeSize;
-        doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(16, preview ? 8 : 10, 16, 0), new Thickness(0, 8, 0, 0), fenceSize, t));
+        double fenceLineHeight = preview ? 6 : Math.Round(codeSize * 1.48);
+        double codeLineHeight = Math.Round(codeSize * 1.48);
+
+        doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(16, preview ? 4 : 8, 16, 0), new Thickness(0, 6, 0, 0), fenceSize, fenceLineHeight, t));
 
         for (int i = 0; i < codeLines.Count; i++)
         {
@@ -272,24 +283,26 @@ public static class EditableRenderer
             doc.Blocks.Add(CodeParagraph(
                 codeLines[i],
                 new Run(codeLines[i]) { Foreground = t.CodeFg },
-                new Thickness(16, 1, 16, last ? (preview ? 8 : 10) : 1),
-                new Thickness(0, 0, 0, last && !preview ? 8 : 0),
+                new Thickness(16, 0, 16, last ? (preview ? 6 : 8) : 0),
+                new Thickness(0, 0, 0, last && !preview ? 6 : 0),
                 codeSize,
+                codeLineHeight,
                 t));
         }
 
         if (closeLine != null)
         {
-            doc.Blocks.Add(CodeParagraph(closeLine, Marker(closeLine, preview, t), new Thickness(16, 0, 16, preview ? 8 : 10), new Thickness(0, 0, 0, 8), fenceSize, t));
+            doc.Blocks.Add(CodeParagraph(closeLine, Marker(closeLine, preview, t), new Thickness(16, 0, 16, preview ? 4 : 8), new Thickness(0, 0, 0, 6), fenceSize, fenceLineHeight, t));
         }
     }
 
-    private static Paragraph CodeParagraph(string _, Inline content, Thickness padding, Thickness margin, double fontSize, RenderTheme t)
+    private static Paragraph CodeParagraph(string _, Inline content, Thickness padding, Thickness margin, double fontSize, double lineHeight, RenderTheme t)
     {
         var p = new Paragraph
         {
             FontFamily = new FontFamily(Mono),
             FontSize = fontSize,
+            LineHeight = lineHeight,
             Background = t.CodeBg,
             Padding = padding,
             Margin = margin,
@@ -304,14 +317,14 @@ public static class EditableRenderer
         if (preview && line.Contains(' ') && ImageSupport.TryParseImageLine(trimmed, out _, out var imgSrc))
         {
             int lastSpace = line.LastIndexOf(' ');
-            var ip = new Paragraph { Margin = new Thickness(0, 4, 0, 4) };
+            var ip = new Paragraph { Margin = new Thickness(0, 6, 0, 6), LineHeight = double.NaN };
             ip.Inlines.Add(new Run(line.Substring(0, lastSpace)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
             ip.Inlines.Add(new InlineUIContainer(BuildImageVisual(imgSrc, docDir, appDir, t)) { BaselineAlignment = BaselineAlignment.Center });
             ip.Inlines.Add(new Run(line.Substring(lastSpace + 1)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
             return ip;
         }
 
-        var p = new Paragraph { Margin = new Thickness(0, 4, 0, 7) };
+        var p = new Paragraph { Margin = new Thickness(0, 2, 0, 4) };
 
         int leadLen = line.Length - trimmed.Length;
         if (leadLen > 0)
@@ -336,14 +349,15 @@ public static class EditableRenderer
             var marker = trimmed.Substring(0, markerLen);
             var content = trimmed.Substring(markerLen);
             p.FontSize = size;
+            p.LineHeight = Math.Round(size * 1.32);
             p.FontWeight = FontWeights.SemiBold;
             p.Foreground = t.HeadingFg;
             p.Margin = hash switch
             {
-                1 => new Thickness(0, 18, 0, 12),
-                2 => new Thickness(0, 16, 0, 8),
-                3 => new Thickness(0, 12, 0, 6),
-                _ => new Thickness(0, 8, 0, 4),
+                1 => new Thickness(0, 14, 0, 8),
+                2 => new Thickness(0, 12, 0, 6),
+                3 => new Thickness(0, 10, 0, 4),
+                _ => new Thickness(0, 6, 0, 3),
             };
             if (preview && hash == 1)
             {
@@ -362,8 +376,8 @@ public static class EditableRenderer
             p.Background = preview ? t.QuoteBg : Brushes.Transparent;
             p.BorderBrush = t.QuoteLine;
             p.BorderThickness = new Thickness(3, 0, 0, 0);
-            p.Padding = new Thickness(14, 7, 12, 7);
-            p.Margin = new Thickness(0, 5, 0, 5);
+            p.Padding = new Thickness(14, 6, 12, 6);
+            p.Margin = new Thickness(0, 4, 0, 4);
             p.Foreground = t.QuoteFg;
             p.Inlines.Add(Marker(">", preview, t));
             AppendInlineMarkdown(p, trimmed.Substring(1), preview, t);
@@ -374,6 +388,7 @@ public static class EditableRenderer
         var task = TaskListRegex.Match(trimmed);
         if (task.Success)
         {
+            p.Margin = new Thickness(0, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, task.Length);
             bool isChecked = task.Groups[1].Value is "x" or "X";
             if (preview)
@@ -393,6 +408,7 @@ public static class EditableRenderer
         var ul = Regex.Match(trimmed, @"^[-*+] +");
         if (ul.Success)
         {
+            p.Margin = new Thickness(0, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, ul.Groups[0].Value.Length);
             if (preview)
             {
@@ -411,6 +427,7 @@ public static class EditableRenderer
         var ol = Regex.Match(trimmed, @"^\d+[.)]\s+");
         if (ol.Success)
         {
+            p.Margin = new Thickness(0, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, ol.Groups[0].Value.Length);
             p.Inlines.Add(preview ? new Run(marker) { Foreground = t.QuoteLine } : Marker(marker, false, t));
             AppendInlineMarkdown(p, trimmed.Substring(marker.Length), preview, t);
@@ -574,7 +591,7 @@ public static class EditableRenderer
 
             if (TableParser.IsSeparatorLine(line))
             {
-                var sep = new Paragraph { Margin = new Thickness(0) };
+                var sep = new Paragraph { Margin = new Thickness(0), LineHeight = 0.5, FontSize = 0.1 };
                 sep.Inlines.Add(new Run(line) { Foreground = Brushes.Transparent, FontSize = 0.1 });
                 doc.Blocks.Add(sep);
                 continue;
@@ -592,7 +609,7 @@ public static class EditableRenderer
             var cells = TableParser.SplitCells(line);
             var visual = BuildRowVisual(model, rowIndex++, cells, widths, header, t, tableCells, baseFontSize);
 
-            var p = new Paragraph { Margin = new Thickness(0) };
+            var p = new Paragraph { Margin = new Thickness(0), LineHeight = double.NaN };
             p.Inlines.Add(new Run(line.Substring(0, lastSpace)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
             p.Inlines.Add(new InlineUIContainer(visual) { BaselineAlignment = BaselineAlignment.Top });
             p.Inlines.Add(new Run(line.Substring(lastSpace + 1)) { Foreground = Brushes.Transparent, FontSize = 0.1 });
