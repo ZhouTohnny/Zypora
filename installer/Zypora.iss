@@ -1,6 +1,8 @@
 ; Zypora Windows Installer Script (Inno Setup 6)
 #define MyAppName "Zypora"
-#define MyAppVersion "1.3.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.3.0"
+#endif
 #define MyAppPublisher "ZhouTohnny"
 #define MyAppURL "https://github.com/ZhouTohnny/Zypora"
 #define MyAppExeName "Zypora.exe"

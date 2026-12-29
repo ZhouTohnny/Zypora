@@ -1,0 +1,154 @@
+name: Build and Release Zypora
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.3.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $version = $tag.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+') {
+            throw "Invalid tag '$tag'. Expected format like v1.3.1"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Building Zypora $tag (version $version)"
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          dotnet run --project tests\Zypora.Tests\Zypora.Tests.csproj -p:Version=${{ steps.ver.outputs.version }}
+
+      - name: Publish self-contained single-file executable
+        shell: pwsh
+        run: |
+          dotnet publish Zypora.csproj -c Release -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:Version=${{ steps.ver.outputs.version }} `
+            -o dist\Zypora-win-x64
+
+      - name: Package portable zip and compute SHA-256
+        id: pkg
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = Join-Path (Get-Location) "dist\Zypora-win-x64.zip"
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path (Get-Location) "dist\Zypora-win-x64"), $zipPath)
+          $sha = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          echo "sha256=$sha" >> $env:GITHUB_OUTPUT
+          Write-Host "Zypora-win-x64.zip SHA-256: $sha"
+
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found" }
+
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" "installer\Zypora.iss"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $sha = "${{ steps.pkg.outputs.sha256 }}"
+          $zip = "dist\Zypora-win-x64.zip"
+          $setup = "dist\Zypora-Setup-$ver.exe"
+
+          $exists = $true
+          try { gh release view $tag | Out-Null } catch { $exists = $false }
+
+          if ($exists) {
+            gh release upload $tag $zip $setup --clobber
+          } else {
+            gh release create $tag $zip $setup `
+              --title "Zypora $tag" `
+              --generate-notes `
+              --latest
+          }
+
+      - name: Sync update.json and Zypora.csproj on main
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $ver = "${{ steps.ver.outputs.version }}"
+          $sha = "${{ steps.pkg.outputs.sha256 }}"
+
+          git fetch origin main
+          git checkout -B main origin/main
+
+          # Update Zypora.csproj <Version>
+          $csproj = Get-Content -Raw -Encoding UTF8 "Zypora.csproj"
+          $csproj = [regex]::Replace($csproj, '<Version>[^<]+</Version>', "<Version>$ver</Version>")
+          [System.IO.File]::WriteAllText((Resolve-Path "Zypora.csproj"), $csproj, [System.Text.UTF8Encoding]::new($false))
+
+          # Collect recent commit subjects since previous tag for changelog
+          $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+          $logRange = if ($prevTag) { "$prevTag..$tag" } else { "-n 10" }
+          $commits = @(git log $logRange --pretty=format:"· %s" --no-merges) | Where-Object { $_ -and $_ -notmatch '\[skip ci\]' }
+          $summary = if ($commits.Count -gt 0) { ($commits -join "`n") } else { "· 常规优化与问题修复" }
+
+          # Update update.json
+          $json = Get-Content -Raw -Encoding UTF8 "update.json" | ConvertFrom-Json
+          $json.version = $ver
+          $json.url = "https://github.com/${{ github.repository }}/releases/download/$tag/Zypora-win-x64.zip"
+          $json.sha256 = $sha
+          $json.notes = ($commits | Select-Object -First 3) -join "; "
+          if (-not $json.notes) { $json.notes = "Zypora $tag 常规优化与问题修复" }
+          $json.changelog = "本次更新 ($tag)`n$summary"
+
+          $outJson = $json | ConvertTo-Json -Depth 5
+          [System.IO.File]::WriteAllText((Resolve-Path "update.json"), $outJson + "`n", [System.Text.UTF8Encoding]::new($false))
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Zypora.csproj update.json
+          $diff = git diff --cached --name-only
+          if ($diff) {
+            git commit -m "chore: sync version $tag and update.json [skip ci]"
+            git push origin main
+          }
