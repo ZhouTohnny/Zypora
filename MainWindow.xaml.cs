@@ -1804,6 +1804,66 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnExportWord(object sender, RoutedEventArgs e)
+    {
+        var save = new SaveFileDialog
+        {
+            Filter = "Word 文档 (*.docx)|*.docx",
+            DefaultExt = ".docx",
+            AddExtension = true,
+            FileName = _currentFile == null ? "文档.docx" : Path.GetFileNameWithoutExtension(_currentFile) + ".docx",
+        };
+        if (save.ShowDialog() != true) return;
+
+        var source = GetSourceText();
+        var docDir = DocDir;
+        var appDir = AppContext.BaseDirectory;
+        ShowUpdateStatus("正在导出 Word…", 0);
+
+        try
+        {
+            var bytes = await Task.Run(() => WordExporter.Export(source, docDir, appDir));
+            await File.WriteAllBytesAsync(save.FileName, bytes);
+            ShowUpdateStatus("Word 已导出", 2500);
+        }
+        catch (Exception ex)
+        {
+            HideUpdateStatus();
+            ShowError("导出 Word 失败", ex);
+        }
+    }
+
+    private async void OnExportHtml(object sender, RoutedEventArgs e)
+    {
+        var save = new SaveFileDialog
+        {
+            Filter = "HTML 网页 (*.html;*.htm)|*.html;*.htm",
+            DefaultExt = ".html",
+            AddExtension = true,
+            FileName = _currentFile == null ? "文档.html" : Path.GetFileNameWithoutExtension(_currentFile) + ".html",
+        };
+        if (save.ShowDialog() != true) return;
+
+        var source = GetSourceText();
+        var docDir = DocDir;
+        var appDir = AppContext.BaseDirectory;
+        var title = _currentFile == null ? null : Path.GetFileNameWithoutExtension(_currentFile);
+        var theme = _theme;
+        ShowUpdateStatus("正在导出 HTML…", 0);
+
+        try
+        {
+            var html = await Task.Run(() => HtmlExporter.Export(source, title, docDir, appDir, theme));
+            await File.WriteAllTextAsync(save.FileName, html, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ShowUpdateStatus("HTML 已导出", 2500);
+        }
+        catch (Exception ex)
+        {
+            HideUpdateStatus();
+            ShowError("导出 HTML 失败", ex);
+        }
+    }
+
     // ---- 图片:粘贴 / 拖拽 / 插入 ----
 
     private void OnPasting(object sender, DataObjectPastingEventArgs e)

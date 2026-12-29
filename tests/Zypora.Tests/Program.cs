@@ -1754,6 +1754,64 @@ internal static class EnhancementTests
         // 6. PDF 导出包含行内样式 / 任务列表 / 链接 / 缺失图片占位
         var pdfBytes = PdfExporter.Export(md + "\r\n\r\n![image 1](missing.png)");
         T.Ok("enhanced pdf generated", pdfBytes.Length > 500 && pdfBytes[0] == '%' && pdfBytes[1] == 'P');
+
+        // 7. HTML 导出（包含样式、表格、任务列表、主题、本地图片 Base64 内嵌）
+        var tmpDir = Path.Combine(Path.GetTempPath(), "zypora-export-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var imgPath = Path.Combine(tmpDir, "tiny.png");
+            var wb = new WriteableBitmap(2, 2, 96, 96, PixelFormats.Bgra32, null);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(wb));
+            using (var fs = File.Create(imgPath)) enc.Save(fs);
+
+            var richMd = md + "\r\n\r\n| 列A | 列B |\r\n|:--|:--|\r\n| **值1** | `值2` |\r\n\r\n> 引用\r\n\r\n```csharp\r\nvar x = 1;\r\n```\r\n\r\n---\r\n\r\n![image 1](tiny.png)";
+
+            var html = HtmlExporter.Export(richMd, title: "测试文档", docDir: tmpDir, theme: AppTheme.Dark);
+            T.Ok("html doctype", html.StartsWith("<!DOCTYPE html>"));
+            T.Ok("html title", html.Contains("<title>测试文档</title>"));
+            T.Ok("html dark bg", html.Contains("#16181d"));
+            T.Ok("html has table", html.Contains("<table>") && html.Contains(">列A</th>"));
+            T.Ok("html has link", html.Contains("href=\"https://example.com\""));
+            T.Ok("html embeds local image base64", html.Contains("data:image/png;base64,"));
+
+            // 8. Word (.docx) 导出（验证 OOXML ZIP 结构、XML 合法性、超链接、表格、内嵌图片）
+            var docxBytes = WordExporter.Export(richMd, docDir: tmpDir);
+            T.Ok("docx zip signature", docxBytes.Length > 500 && docxBytes[0] == 'P' && docxBytes[1] == 'K');
+            using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docxBytes), System.IO.Compression.ZipArchiveMode.Read);
+            T.Ok("docx has content types", zip.GetEntry("[Content_Types].xml") != null);
+            T.Ok("docx has styles", zip.GetEntry("word/styles.xml") != null);
+            T.Ok("docx has document", zip.GetEntry("word/document.xml") != null);
+            T.Ok("docx has rels", zip.GetEntry("word/_rels/document.xml.rels") != null);
+            T.Ok("docx embeds image media", zip.Entries.Any(e => e.FullName.StartsWith("word/media/image")));
+
+            using (var sr = new StreamReader(zip.GetEntry("word/document.xml")!.Open()))
+            {
+                var docXml = sr.ReadToEnd();
+                var parsedXml = System.Xml.Linq.XDocument.Parse(docXml);
+                T.Ok("docx document.xml valid xml", parsedXml.Root != null);
+                T.Ok("docx has heading1", docXml.Contains("Heading1"));
+                T.Ok("docx has table", docXml.Contains("<w:tbl>"));
+                T.Ok("docx has hyperlink", docXml.Contains("<w:hyperlink"));
+                T.Ok("docx has task markers", docXml.Contains("☐") && docXml.Contains("☑"));
+                T.Ok("docx has drawing image", docXml.Contains("<w:drawing>"));
+            }
+
+            using (var sr = new StreamReader(zip.GetEntry("word/_rels/document.xml.rels")!.Open()))
+            {
+                var relsXml = sr.ReadToEnd();
+                T.Ok("docx rels has external link", relsXml.Contains("https://example.com"));
+            }
+
+            // 空文档导出不崩溃
+            var emptyDocx = WordExporter.Export("");
+            T.Ok("empty docx valid", emptyDocx.Length > 200 && emptyDocx[0] == 'P' && emptyDocx[1] == 'K');
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
     }
 }
 

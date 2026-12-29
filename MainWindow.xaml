@@ -422,7 +422,11 @@
                                 <MenuItem Header="保存" InputGestureText="Ctrl+S" Click="OnSave"/>
                                 <MenuItem Header="另存为…" InputGestureText="Ctrl+Shift+S" Click="OnSaveAs"/>
                                 <Separator Style="{StaticResource MenuSeparator}"/>
-                                <MenuItem Header="导出 PDF…" Click="OnExportPdf"/>
+                                <MenuItem Header="导出">
+                                    <MenuItem Header="PDF" Click="OnExportPdf"/>
+                                    <MenuItem Header="WORD" Click="OnExportWord"/>
+                                    <MenuItem Header="HTML" Click="OnExportHtml"/>
+                                </MenuItem>
                             </ContextMenu>
                         </Button.ContextMenu>
                         <Path Width="15" Height="15" Stretch="Uniform"
