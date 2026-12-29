@@ -95,12 +95,13 @@ jobs:
         run: |
           $tag = "${{ steps.ver.outputs.tag }}"
           $ver = "${{ steps.ver.outputs.version }}"
-          $sha = "${{ steps.pkg.outputs.sha256 }}"
           $zip = "dist\Zypora-win-x64.zip"
           $setup = "dist\Zypora-Setup-$ver.exe"
 
-          $exists = $true
-          try { gh release view $tag | Out-Null } catch { $exists = $false }
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
 
           if ($exists) {
             gh release upload $tag $zip $setup --clobber
@@ -110,6 +111,7 @@ jobs:
               --generate-notes `
               --latest
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Sync update.json and Zypora.csproj on main
         shell: pwsh
@@ -127,7 +129,10 @@ jobs:
           [System.IO.File]::WriteAllText((Resolve-Path "Zypora.csproj"), $csproj, [System.Text.UTF8Encoding]::new($false))
 
           # Collect recent commit subjects since previous tag for changelog
+          $ErrorActionPreference = "Continue"
           $prevTag = git describe --tags --abbrev=0 "$tag^" 2>$null
+          if ($LASTEXITCODE -ne 0) { $prevTag = $null }
+          $ErrorActionPreference = "Stop"
           $logRange = if ($prevTag) { "$prevTag..$tag" } else { "-n 10" }
           $commits = @(git log $logRange --pretty=format:"· %s" --no-merges) | Where-Object { $_ -and $_ -notmatch '\[skip ci\]' }
           $summary = if ($commits.Count -gt 0) { ($commits -join "`n") } else { "· 常规优化与问题修复" }
