@@ -1807,6 +1807,70 @@ internal static class EnhancementTests
             // 空文档导出不崩溃
             var emptyDocx = WordExporter.Export("");
             T.Ok("empty docx valid", emptyDocx.Length > 200 && emptyDocx[0] == 'P' && emptyDocx[1] == 'K');
+
+            // 9. 大纲提取器（跳过代码块）
+            var outlineMd = "# 第一章\r\n```md\r\n# 假标题\r\n```\r\n## **第二节**\r\n### 子节\r\n#### 忽略";
+            var outline = OutlineParser.Parse(outlineMd, maxLevel: 3);
+            T.Eq("outline count", 3, outline.Count);
+            T.Eq("outline h1", "第一章", outline[0].Title);
+            T.Eq("outline h2 stripped", "第二节", outline[1].Title);
+            T.Eq("outline h3 level", 3, outline[2].Level);
+
+            // 10. 代码高亮词法分析（逐字恒等）
+            var csLine = "public static int x = 42; var s = \"hi\"; // 注释";
+            var tokens = CodeHighlighter.TokenizeLine(csLine, "csharp");
+            var rebuilt = string.Concat(tokens.Select(t => csLine.Substring(t.Start, t.Length)));
+            T.Eq("code highlight identity csharp", csLine, rebuilt);
+            T.Ok("code highlight has keyword", tokens.Any(t => t.Kind == CodeTokenKind.Keyword));
+            T.Ok("code highlight has comment", tokens.Any(t => t.Kind == CodeTokenKind.Comment));
+            T.Ok("code highlight has string", tokens.Any(t => t.Kind == CodeTokenKind.String));
+            T.Ok("code highlight has number", tokens.Any(t => t.Kind == CodeTokenKind.Number));
+
+            // 11. 列表 Tab / Shift+Tab 缩进与反缩进
+            var (indOk, indText, indS, indE) = LineEditor.IndentListRange("- a\r\n- b", 0, 8, outdent: false);
+            T.Ok("list tab indent handled", indOk);
+            T.Eq("list tab indent text", "  - a\r\n  - b", indText);
+            var (outOk, outText, _, _) = LineEditor.IndentListRange(indText, indS, indE, outdent: true);
+            T.Ok("list shift+tab outdent handled", outOk);
+            T.Eq("list shift+tab outdent text", "- a\r\n- b", outText);
+
+            // 12. 插入链接 / 粘贴网址包裹
+            var (lk1, lks1, lke1) = InlineEditor.InsertLink("hello world", 6, 11);
+            T.Eq("insert link wraps selection", "hello [world](https://)", lk1);
+            T.Eq("insert link selects url", "https://", lk1.Substring(lks1, lke1 - lks1));
+            var (lk2, _, _) = InlineEditor.InsertLink("visit site", 6, 10, "https://zypora.pages.dev");
+            T.Eq("smart url paste wraps", "visit [site](https://zypora.pages.dev)", lk2);
+
+            // 13. 崩溃恢复草稿读写与清理
+            var recDir = Path.Combine(tmpDir, "recovery");
+            RecoveryStore.SaveDraft(recDir, "sess1", @"C:\test.md", "未保存内容");
+            var drafts = RecoveryStore.ListDrafts(recDir);
+            T.Eq("recovery draft count", 1, drafts.Count);
+            T.Eq("recovery draft content", "未保存内容", drafts[0].Content);
+            RecoveryStore.DeleteDraft(recDir, "sess1");
+            T.Eq("recovery draft deleted", 0, RecoveryStore.ListDrafts(recDir).Count);
+
+            // 14. Cloudflare Pages 代理更新源解析
+            var proxyJson = "{\"tag\":\"v1.3.5\",\"sha256\":\"abc\",\"zip\":{\"name\":\"Zypora-win-x64.zip\",\"url\":\"/download/zip\"}}";
+            var proxyInfo = UpdateService.ParseProxyLatest(proxyJson);
+            T.Ok("proxy latest parsed", proxyInfo != null);
+            T.Eq("proxy version", "1.3.5", proxyInfo!.Version);
+            T.Eq("proxy zip url", "https://zypora.pages.dev/download/zip", proxyInfo.Url);
+            T.Ok("proxy fallback url set", !string.IsNullOrEmpty(proxyInfo.Url2));
+
+            // 15. 局部段落增量重渲染（原地更新 + 逐字恒等 + 特殊块安全回退）
+            var incDoc = EditableRenderer.BuildPreview("第一段\r\n第二段");
+            var firstPara = (WpfParagraph)incDoc.Blocks.FirstBlock!;
+            var secondPara = incDoc.Blocks.LastBlock!;
+            var incOk = EditableRenderer.TryUpdateParagraphInPlace(
+                incDoc, firstPara, "# 新标题 **粗体**", 0, null, null, RenderTheme.Light, 16, isInsideSpecialBlock: false);
+            T.Ok("incremental update succeeds", incOk);
+            T.Ok("incremental keeps other block instance", ReferenceEquals(secondPara, incDoc.Blocks.LastBlock));
+            T.Eq("incremental text identity", "# 新标题 **粗体**\r\n第二段", EditableRenderer.ReadSource(incDoc));
+            T.Ok("incremental falls back for fence",
+                !EditableRenderer.TryUpdateParagraphInPlace(incDoc, firstPara, "```csharp", 0, null, null, RenderTheme.Light, 16, false));
+            T.Ok("incremental falls back when inside fence",
+                !EditableRenderer.TryUpdateParagraphInPlace(incDoc, firstPara, "var x = 1;", 0, null, null, RenderTheme.Light, 16, true));
         }
         finally
         {

@@ -18,6 +18,11 @@ public static class UpdateConfig
     // 有它就能自动跟随 GitHub 上发的 Release,不必每次改 update.json
     public const string ReleasesApiUrl = "https://api.github.com/repos/ZhouTohnny/Zypora/releases/latest";
 
+    // Cloudflare Pages 国内加速代理源(同源拉取最新版本并代理下载 zip)
+    public const string ProxyOrigin = "https://zypora.pages.dev";
+    public const string ProxyLatestApiUrl = ProxyOrigin + "/api/latest";
+    public const string ProxyZipDownloadUrl = ProxyOrigin + "/download/zip";
+
     // 启动检查:每个源最多等待 5 秒
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(5);
 

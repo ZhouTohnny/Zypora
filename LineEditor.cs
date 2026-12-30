@@ -237,4 +237,88 @@ public static class LineEditor
         rawLines[lineIndex] = updated + (hadCr ? "\r" : "");
         return (true, string.Join("\n", rawLines));
     }
+
+    /// <summary>在列表项(含任务列表/有序/无序)上按 Tab / Shift+Tab 进行缩进或反缩进。</summary>
+    public static (bool Handled, string Text, int Start, int End) IndentListRange(
+        string source, int start, int end, bool outdent)
+    {
+        if (start > end) (start, end) = (end, start);
+        if (IsInsideFence(source, start)) return (false, source, start, end);
+
+        var rawLines = source.Split('\n');
+        var starts = new int[rawLines.Length];
+        var cores = new string[rawLines.Length];
+        var hadCr = new bool[rawLines.Length];
+        int acc = 0;
+        for (int i = 0; i < rawLines.Length; i++)
+        {
+            starts[i] = acc;
+            acc += rawLines[i].Length + 1;
+            hadCr[i] = rawLines[i].EndsWith('\r');
+            cores[i] = hadCr[i] ? rawLines[i].Substring(0, rawLines[i].Length - 1) : rawLines[i];
+        }
+
+        int LineOf(int off)
+        {
+            for (int i = rawLines.Length - 1; i >= 0; i--)
+                if (off >= starts[i]) return i;
+            return 0;
+        }
+
+        int first = LineOf(Math.Clamp(start, 0, source.Length));
+        int lastOff = end > start ? end - 1 : end;
+        int last = LineOf(Math.Clamp(lastOff, 0, source.Length));
+
+        bool anyList = false;
+        for (int i = first; i <= last; i++)
+        {
+            if (TaskPrefix.IsMatch(cores[i]) || UlPrefix.IsMatch(cores[i]) || OlPrefix.IsMatch(cores[i]))
+            {
+                anyList = true;
+                break;
+            }
+        }
+        if (!anyList) return (false, source, start, end);
+
+        const string indentUnit = "  ";
+        var delta = new int[rawLines.Length];
+        bool changedAny = false;
+
+        for (int i = first; i <= last; i++)
+        {
+            if (!outdent)
+            {
+                cores[i] = indentUnit + cores[i];
+                delta[i] = indentUnit.Length;
+                changedAny = true;
+            }
+            else if (cores[i].StartsWith(indentUnit))
+            {
+                cores[i] = cores[i].Substring(indentUnit.Length);
+                delta[i] = -indentUnit.Length;
+                changedAny = true;
+            }
+            else if (cores[i].StartsWith('\t') || cores[i].StartsWith(' '))
+            {
+                cores[i] = cores[i].Substring(1);
+                delta[i] = -1;
+                changedAny = true;
+            }
+            rawLines[i] = cores[i] + (hadCr[i] ? "\r" : "");
+        }
+
+        if (!changedAny) return (true, source, start, end);
+
+        int MapOffset(int off)
+        {
+            int k = LineOf(Math.Clamp(off, 0, source.Length));
+            int col = off - starts[k];
+            int newCol = Math.Clamp(col + delta[k], 0, cores[k].Length);
+            int newStart = starts[k];
+            for (int i = 0; i < k; i++) newStart += delta[i];
+            return newStart + newCol;
+        }
+
+        return (true, string.Join("\n", rawLines), MapOffset(start), MapOffset(end));
+    }
 }

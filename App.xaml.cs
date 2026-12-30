@@ -14,6 +14,12 @@ public partial class App : Application
         if (files.Count > 0) main.OpenFile(files[0]);
         main.Show();
 
+        // 若上次意外退出留下了未保存草稿,提示是否恢复
+        if (files.Count == 0)
+        {
+            main.OfferRecoveryIfAvailable();
+        }
+
         for (int i = 1; i < files.Count; i++)
         {
             var w = new MainWindow();
