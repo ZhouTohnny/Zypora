@@ -16,7 +16,14 @@ public partial class MainWindow
         var cm = SettingsMenuButton.ContextMenu;
         if (cm == null) return;
         cm.PlacementTarget = SettingsMenuButton;
-        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+        cm.CustomPopupPlacementCallback = (popupSize, targetSize, _) =>
+            new[]
+            {
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                    new Point(targetSize.Width - popupSize.Width + 8, targetSize.Height + 2),
+                    System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
+            };
         cm.IsOpen = true;
     }
 
@@ -31,22 +38,22 @@ public partial class MainWindow
 
         if (settings.AutoUpdate)
         {
-            ShowUpdateStatus("已开启自动更新 · 退出时静默安装", 4000);
+            ShowUpdateStatus("已开启自动更新 · 退出时静默安装", 3000);
         }
         else if (UpdateCenter.Shared.IsReady && UpdateCenter.Shared.ReadyInfo is { } ready)
         {
-            ShowUpdateStatus($"已关闭自动更新 · v{ready.Version} 已就绪", 6000);
+            ShowUpdateStatus($"已关闭自动更新 · v{ready.Version} 已就绪", 3000);
         }
         else
         {
-            ShowUpdateStatus("已关闭自动更新", 4000);
+            ShowUpdateStatus("已关闭自动更新", 3000);
         }
     }
 
     /// <summary>自动更新关闭时,提示新版本已下载就绪。</summary>
     internal void ShowUpdateReadyHint(UpdateInfo info)
     {
-        ShowUpdateStatus($"新版本 v{info.Version} 已就绪 · 可在设置中安装", 0);
+        ShowUpdateStatus($"新版本 v{info.Version} 已就绪 · 可在设置中安装", 3000);
     }
 
     private async Task CheckForUpdatesManuallyAsync()
@@ -62,19 +69,19 @@ public partial class MainWindow
 
             if (result.IsFailure || result.Info == null)
             {
-                ShowUpdateStatus("检查更新失败:" + (result.Error ?? "未知错误"), 6000);
+                ShowUpdateStatus("检查更新失败:" + (result.Error ?? "未知错误"), 3000);
                 return;
             }
 
             var info = result.Info;
             if (!UpdateService.IsNewer(info.Version, current))
             {
-                ShowUpdateStatus($"已是最新版本 v{current}", 4000);
+                ShowUpdateStatus($"已是最新版本 v{current}", 3000);
                 return;
             }
 
             // 手动检查不受「跳过此版本」限制,用户主动要看就给结果
-            ShowUpdateStatus($"发现新版本 v{info.Version}", 0);
+            ShowUpdateStatus($"发现新版本 v{info.Version}", 3000);
             var win = new UpdateWindow(info, AppContext.BaseDirectory, current, _theme, UpdateCenter.Shared) { Owner = this };
             win.ShowDialog();
 
@@ -88,7 +95,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            ShowUpdateStatus("检查更新失败:" + ex.Message, 6000);
+            ShowUpdateStatus("检查更新失败:" + ex.Message, 3000);
         }
         finally
         {

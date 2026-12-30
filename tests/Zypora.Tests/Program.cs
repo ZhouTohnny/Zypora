@@ -1259,7 +1259,7 @@ internal static class WindowTests
         var updateBadge = (FrameworkElement)w.FindName("UpdateStatusBadge");
         int gearIdx = toolbarPanel.Children.IndexOf(settingsButton);
         int badgeIdx = toolbarPanel.Children.IndexOf(updateBadge);
-        T.Ok("status badge placed after gear button", gearIdx >= 0 && badgeIdx > gearIdx);
+        T.Ok("status badge floats outside toolbar", gearIdx >= 0 && badgeIdx < 0);
 
         Call(w, "ClearDocument", true);
         T.Ok("cleared empty not dirty", !(bool)Call(w, "HasUnsavedChanges")!);

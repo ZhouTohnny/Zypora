@@ -871,7 +871,14 @@ public partial class MainWindow : Window
         var cm = ThemeMenuButton.ContextMenu;
         if (cm == null) return;
         cm.PlacementTarget = ThemeMenuButton;
-        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
+        cm.CustomPopupPlacementCallback = (popupSize, targetSize, _) =>
+            new[]
+            {
+                new System.Windows.Controls.Primitives.CustomPopupPlacement(
+                    new Point(targetSize.Width - popupSize.Width + 8, targetSize.Height + 2),
+                    System.Windows.Controls.Primitives.PopupPrimaryAxis.Horizontal),
+            };
         cm.IsOpen = true;
     }
 

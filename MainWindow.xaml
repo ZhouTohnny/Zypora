@@ -532,30 +532,6 @@
                               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               StrokeThickness="1.5" StrokeLineJoin="Round" Fill="Transparent"/>
                     </Button>
-                    <Border x:Name="FileStatusBadge" VerticalAlignment="Center" Margin="6,0,0,0"
-                            Padding="10,4" CornerRadius="11"
-                            Background="{DynamicResource Br.Checked}"
-                            BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="1"
-                            Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Br.CheckedFg}"
-                                     VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="FileStatusText" VerticalAlignment="Center" FontSize="11.5"
-                                       Foreground="{DynamicResource Br.CheckedFg}" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="UpdateStatusBadge" VerticalAlignment="Center" Margin="6,0,0,0"
-                            Padding="10,4" CornerRadius="11"
-                            Background="{DynamicResource Br.Hover}"
-                            BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="1"
-                            Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="6" Height="6" Fill="{DynamicResource Br.CheckedFg}"
-                                     VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <TextBlock x:Name="UpdateStatusText" VerticalAlignment="Center" FontSize="11.5"
-                                       Foreground="{DynamicResource Br.Fg}" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
             </Grid>
         </Border>
@@ -623,6 +599,41 @@
                     </Style>
                 </RichTextBox.Resources>
             </RichTextBox>
+
+            <!-- 右上角悬浮状态提示弹框（不占用工具栏空间，避免推动按钮位置） -->
+            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,12,24,0" Panel.ZIndex="30" IsHitTestVisible="False">
+                <Border x:Name="UpdateStatusBadge" HorizontalAlignment="Right" Margin="0,0,0,6"
+                        Padding="14,8" CornerRadius="10"
+                        Background="{DynamicResource Br.MenuBg}"
+                        BorderBrush="{DynamicResource Br.MenuBorder}" BorderThickness="1"
+                        Visibility="Collapsed" SnapsToDevicePixels="True">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.16" Color="#000000"/>
+                    </Border.Effect>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource Br.CheckedFg}"
+                                 VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="UpdateStatusText" VerticalAlignment="Center" FontSize="12.5"
+                                   Foreground="{DynamicResource Br.Fg}" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+                <Border x:Name="FileStatusBadge" HorizontalAlignment="Right"
+                        Padding="14,8" CornerRadius="10"
+                        Background="{DynamicResource Br.Checked}"
+                        BorderBrush="{DynamicResource Br.MenuBorder}" BorderThickness="1"
+                        Visibility="Collapsed" SnapsToDevicePixels="True">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.14" Color="#000000"/>
+                    </Border.Effect>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="{DynamicResource Br.CheckedFg}"
+                                 VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock x:Name="FileStatusText" VerticalAlignment="Center" FontSize="12.5"
+                                   Foreground="{DynamicResource Br.CheckedFg}" Visibility="Collapsed"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
 
             <!-- 右上角悬浮查找/替换卡片 -->
             <Border x:Name="FindBar" HorizontalAlignment="Right" VerticalAlignment="Top"
