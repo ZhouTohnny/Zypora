@@ -139,4 +139,34 @@ public static class InlineEditor
         int selStart = lineStart + 3 + nl.Length;
         return (wrapped, selStart, selStart + bodyText.Length);
     }
+
+    /// <summary>插入或包裹 Markdown 链接:有选区时包裹为 [选区](url) 并选中 url;无选区时插入 [链接文字](https://)。</summary>
+    public static (string Text, int SelStart, int SelEnd) InsertLink(string source, int start, int end, string? url = null)
+    {
+        if (start > end) (start, end) = (end, start);
+        start = Math.Clamp(start, 0, source.Length);
+        end = Math.Clamp(end, 0, source.Length);
+
+        var targetUrl = string.IsNullOrWhiteSpace(url) ? "https://" : url.Trim();
+
+        if (start == end)
+        {
+            const string placeholder = "链接文字";
+            var insert = $"[{placeholder}]({targetUrl})";
+            var text = source.Insert(start, insert);
+            return (text, start + 1, start + 1 + placeholder.Length);
+        }
+
+        var label = source.Substring(start, end - start);
+        var wrapped = $"[{label}]({targetUrl})";
+        var result = source.Remove(start, end - start).Insert(start, wrapped);
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            // 粘贴网址包裹选区时,把光标放到链接末尾
+            int after = start + wrapped.Length;
+            return (result, after, after);
+        }
+        int urlStart = start + label.Length + 3;
+        return (result, urlStart, urlStart + targetUrl.Length);
+    }
 }

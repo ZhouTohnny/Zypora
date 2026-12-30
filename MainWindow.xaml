@@ -451,6 +451,7 @@
                                 <MenuItem Header="任务列表" InputGestureText="Ctrl+Shift+L" Click="OnTaskList"/>
                                 <MenuItem Header="引用" InputGestureText="Ctrl+Shift+O" Click="OnQuote"/>
                                 <Separator Style="{StaticResource MenuSeparator}"/>
+                                <MenuItem Header="链接" InputGestureText="Ctrl+L" Click="OnInsertLink"/>
                                 <MenuItem Header="行内代码" InputGestureText="Ctrl+K" Click="OnCode"/>
                                 <MenuItem Header="代码块" InputGestureText="Ctrl+Shift+K" Click="OnCodeBlock"/>
                                 <MenuItem Header="表格" InputGestureText="Ctrl+Shift+T" Click="OnInsertTable"/>
@@ -565,8 +566,13 @@
                 BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="0,1,0,0"
                 Padding="14,0">
             <DockPanel LastChildFill="False">
-                <TextBlock x:Name="StatusFileText" DockPanel.Dock="Left" VerticalAlignment="Center"
-                           FontSize="11.5" Foreground="{DynamicResource Br.Muted}" Text="未命名"/>
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="OutlineToggleButton" Content="大纲" Style="{StaticResource StatusBarButton}"
+                            Margin="0,0,8,0" ToolTip="切换左侧大纲目录 (Ctrl+Shift+M)" Click="OnToggleOutline"/>
+                    <Border Style="{StaticResource ToolbarDivider}" Height="12" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="StatusFileText" VerticalAlignment="Center"
+                               FontSize="11.5" Foreground="{DynamicResource Br.Muted}" Text="未命名"/>
+                </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="StatusStatsText" VerticalAlignment="Center" FontSize="11.5"
                                Foreground="{DynamicResource Br.Muted}" Margin="0,0,10,0"/>
@@ -576,6 +582,24 @@
                     <Button x:Name="StatusZoomButton" Content="100%" Style="{StaticResource StatusBarButton}"
                             ToolTip="点击重置字号 (Ctrl+滚轮 / Ctrl+± 缩放)" Click="OnResetZoom"/>
                 </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 左侧可折叠大纲侧栏 -->
+        <Border x:Name="OutlineBorder" DockPanel.Dock="Left" Width="220"
+                Background="{DynamicResource Br.PanelBg}"
+                BorderBrush="{DynamicResource Br.PanelBorder}" BorderThickness="0,0,1,0"
+                Visibility="Collapsed">
+            <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="14,12,10,8">
+                    <TextBlock Text="大纲" FontSize="12.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource Br.Fg}" VerticalAlignment="Center"/>
+                    <Button Content="✕" DockPanel.Dock="Right" Style="{StaticResource ToolbarButton}"
+                            Padding="6,2" FontSize="11" ToolTip="收起大纲" Click="OnToggleOutline"/>
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="6,0,6,12">
+                    <StackPanel x:Name="OutlinePanel"/>
+                </ScrollViewer>
             </DockPanel>
         </Border>
 

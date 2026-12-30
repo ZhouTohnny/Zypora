@@ -49,6 +49,10 @@ public sealed class RenderTheme
     public Brush RuleLine { get; init; } = Brushes.LightGray;
     public Brush CodeBg { get; init; } = Brushes.WhiteSmoke;
     public Brush CodeFg { get; init; } = Brushes.Firebrick;
+    public Brush CodeKeywordFg { get; init; } = Brushes.RoyalBlue;
+    public Brush CodeStringFg { get; init; } = Brushes.SeaGreen;
+    public Brush CodeCommentFg { get; init; } = Brushes.SlateGray;
+    public Brush CodeNumberFg { get; init; } = Brushes.DarkOrange;
     public Brush Faint { get; init; } = Brushes.LightGray;
     public Brush GridLine { get; init; } = Brushes.LightGray;
     public Brush GridLineStrong { get; init; } = Brushes.Gray;
@@ -70,6 +74,10 @@ public sealed class RenderTheme
         RuleLine = new SolidColorBrush(Color.FromRgb(0xE5, 0xE7, 0xEB)),
         CodeBg = new SolidColorBrush(Color.FromRgb(0xF3, 0xF4, 0xF6)),
         CodeFg = new SolidColorBrush(Color.FromRgb(0xC2, 0x30, 0x30)),
+        CodeKeywordFg = new SolidColorBrush(Color.FromRgb(0xCF, 0x22, 0x2E)),
+        CodeStringFg = new SolidColorBrush(Color.FromRgb(0x0A, 0x66, 0x39)),
+        CodeCommentFg = new SolidColorBrush(Color.FromRgb(0x6E, 0x77, 0x81)),
+        CodeNumberFg = new SolidColorBrush(Color.FromRgb(0x05, 0x50, 0xAE)),
         Faint = new SolidColorBrush(Color.FromRgb(0xB8, 0xC0, 0xCC)),
         GridLine = new SolidColorBrush(Color.FromRgb(0xE2, 0xE6, 0xEC)),
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0xC8, 0xCF, 0xD8)),
@@ -92,6 +100,10 @@ public sealed class RenderTheme
         RuleLine = new SolidColorBrush(Color.FromRgb(0x2A, 0x2F, 0x3A)),
         CodeBg = new SolidColorBrush(Color.FromRgb(0x22, 0x26, 0x30)),
         CodeFg = new SolidColorBrush(Color.FromRgb(0xF4, 0x72, 0x86)),
+        CodeKeywordFg = new SolidColorBrush(Color.FromRgb(0xC6, 0x78, 0xDD)),
+        CodeStringFg = new SolidColorBrush(Color.FromRgb(0x98, 0xC3, 0x79)),
+        CodeCommentFg = new SolidColorBrush(Color.FromRgb(0x7F, 0x84, 0x8E)),
+        CodeNumberFg = new SolidColorBrush(Color.FromRgb(0xD1, 0x9A, 0x66)),
         Faint = new SolidColorBrush(Color.FromRgb(0x6E, 0x76, 0x81)),
         GridLine = new SolidColorBrush(Color.FromRgb(0x2D, 0x33, 0x40)),
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0x47, 0x51, 0x64)),
@@ -115,6 +127,10 @@ public sealed class RenderTheme
         RuleLine = new SolidColorBrush(Color.FromRgb(0xA6, 0xCA, 0xAC)),
         CodeBg = new SolidColorBrush(Color.FromRgb(0xB8, 0xE0, 0xBE)),
         CodeFg = new SolidColorBrush(Color.FromRgb(0x9E, 0x2E, 0x2E)),
+        CodeKeywordFg = new SolidColorBrush(Color.FromRgb(0x7C, 0x2D, 0x6E)),
+        CodeStringFg = new SolidColorBrush(Color.FromRgb(0x1B, 0x5E, 0x20)),
+        CodeCommentFg = new SolidColorBrush(Color.FromRgb(0x55, 0x6E, 0x59)),
+        CodeNumberFg = new SolidColorBrush(Color.FromRgb(0x9A, 0x4E, 0x09)),
         Faint = new SolidColorBrush(Color.FromRgb(0x88, 0xA8, 0x8E)),
         GridLine = new SolidColorBrush(Color.FromRgb(0xA6, 0xCA, 0xAC)),
         GridLineStrong = new SolidColorBrush(Color.FromRgb(0x7D, 0xA7, 0x85)),

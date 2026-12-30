@@ -41,6 +41,85 @@ public static class EditableRenderer
     public static FlowDocument BuildPreview(string markdown, string? docDir = null, string? appDir = null, RenderTheme? theme = null, double baseFontSize = 16)
         => Build(markdown, preview: true, docDir, appDir, theme ?? RenderTheme.Light, baseFontSize);
 
+    /// <summary>
+    /// 局部段落增量重渲染:仅重建当前单个普通段落,避免大文档每次按键全量重建 FlowDocument。
+    /// 若该段落涉及围栏代码块、表格或图片边界,返回 false 交由调用方回退全量重渲染。
+    /// </summary>
+    public static bool TryUpdateParagraphInPlace(
+        FlowDocument doc,
+        Paragraph target,
+        string lineText,
+        int lineIndex,
+        string? docDir,
+        string? appDir,
+        RenderTheme theme,
+        double baseFontSize,
+        bool isInsideSpecialBlock)
+    {
+        if (doc == null || target == null || isInsideSpecialBlock) return false;
+        if (!doc.Blocks.Contains(target)) return false;
+
+        // 涉及围栏/表格/图片行时回退全量重渲染,确保块级结构完全正确
+        var trimmed = lineText.TrimStart();
+        if (trimmed.StartsWith("```") || trimmed.StartsWith("~~~") ||
+            trimmed.StartsWith("|") || TableParser.IsSeparatorLine(lineText) ||
+            ImageSupport.TryParseImageLine(trimmed, out _, out _))
+        {
+            return false;
+        }
+
+        // 若原段落内含图片/表格容器,回退全量
+        foreach (var inline in target.Inlines)
+        {
+            if (inline is InlineUIContainer uic && uic.Child is not System.Windows.Shapes.Ellipse &&
+                uic.Child is not Border { Tag: TaskCheckboxInfo })
+            {
+                return false;
+            }
+        }
+
+        Paragraph replacement;
+        if (lineText.Length == 0)
+        {
+            replacement = EmptyParagraph(baseFontSize);
+        }
+        else if (BuildLine(lineText, trimmed, lineIndex, preview: true, docDir, appDir, theme, baseFontSize) is Paragraph built)
+        {
+            replacement = built;
+        }
+        else
+        {
+            return false;
+        }
+
+        // 把新段落的本地格式属性迁移到原 Paragraph(未显式设置的清回继承,避免覆盖 FlowDocument 默认字体/字号)
+        CopyOrClear(target, replacement, TextElement.FontSizeProperty);
+        CopyOrClear(target, replacement, TextElement.FontWeightProperty);
+        CopyOrClear(target, replacement, TextElement.FontFamilyProperty);
+        CopyOrClear(target, replacement, TextElement.ForegroundProperty);
+        CopyOrClear(target, replacement, TextElement.BackgroundProperty);
+        CopyOrClear(target, replacement, Block.BorderBrushProperty);
+        CopyOrClear(target, replacement, Block.BorderThicknessProperty);
+        CopyOrClear(target, replacement, Block.PaddingProperty);
+        CopyOrClear(target, replacement, Block.MarginProperty);
+        CopyOrClear(target, replacement, Block.LineHeightProperty);
+
+        target.Inlines.Clear();
+        var toMove = new List<Inline>(replacement.Inlines.Count);
+        foreach (var inline in replacement.Inlines) toMove.Add(inline);
+        replacement.Inlines.Clear();
+        foreach (var inline in toMove) target.Inlines.Add(inline);
+
+        return true;
+    }
+
+    private static void CopyOrClear(DependencyObject target, DependencyObject source, DependencyProperty prop)
+    {
+        var local = source.ReadLocalValue(prop);
+        if (local == DependencyProperty.UnsetValue) target.ClearValue(prop);
+        else target.SetValue(prop, local);
+    }
+
     public static FlowDocument BuildRaw(string markdown, RenderTheme? theme = null, double baseFontSize = 16)
     {
         var t = theme ?? RenderTheme.Light;
@@ -143,6 +222,17 @@ public static class EditableRenderer
         preview
             ? new Run(text) { Foreground = Brushes.Transparent, FontSize = 0.1 }
             : new Run(text) { Foreground = t.Faint };
+
+    private static double ComputeListIndentPixels(string line, int leadLen)
+    {
+        if (leadLen <= 0) return 0;
+        int cols = 0;
+        for (int i = 0; i < leadLen && i < line.Length; i++)
+        {
+            cols += line[i] == '\t' ? 2 : 1;
+        }
+        return Math.Min(cols, 16) * 10.0;
+    }
 
     private static InlineUIContainer CreateBullet(RenderTheme t)
     {
@@ -274,15 +364,17 @@ public static class EditableRenderer
         double fenceSize = preview ? 1 : codeSize;
         double fenceLineHeight = preview ? 6 : Math.Round(codeSize * 1.48);
         double codeLineHeight = Math.Round(codeSize * 1.48);
+        var language = preview ? CodeHighlighter.NormalizeLanguage(openLine) : "";
 
-        doc.Blocks.Add(CodeParagraph(openLine, Marker(openLine, preview, t), new Thickness(16, preview ? 4 : 8, 16, 0), new Thickness(0, 6, 0, 0), fenceSize, fenceLineHeight, t));
+        doc.Blocks.Add(CodeParagraph(openLine, new Inline[] { Marker(openLine, preview, t) }, new Thickness(16, preview ? 4 : 8, 16, 0), new Thickness(0, 6, 0, 0), fenceSize, fenceLineHeight, t));
 
         for (int i = 0; i < codeLines.Count; i++)
         {
             bool last = i == codeLines.Count - 1 && closeLine == null;
+            var inlines = BuildHighlightedCodeInlines(codeLines[i], language, preview, t);
             doc.Blocks.Add(CodeParagraph(
                 codeLines[i],
-                new Run(codeLines[i]) { Foreground = t.CodeFg },
+                inlines,
                 new Thickness(16, 0, 16, last ? (preview ? 6 : 8) : 0),
                 new Thickness(0, 0, 0, last && !preview ? 6 : 0),
                 codeSize,
@@ -292,11 +384,43 @@ public static class EditableRenderer
 
         if (closeLine != null)
         {
-            doc.Blocks.Add(CodeParagraph(closeLine, Marker(closeLine, preview, t), new Thickness(16, 0, 16, preview ? 4 : 8), new Thickness(0, 0, 0, 6), fenceSize, fenceLineHeight, t));
+            doc.Blocks.Add(CodeParagraph(closeLine, new Inline[] { Marker(closeLine, preview, t) }, new Thickness(16, 0, 16, preview ? 4 : 8), new Thickness(0, 0, 0, 6), fenceSize, fenceLineHeight, t));
         }
     }
 
-    private static Paragraph CodeParagraph(string _, Inline content, Thickness padding, Thickness margin, double fontSize, double lineHeight, RenderTheme t)
+    private static IReadOnlyList<Inline> BuildHighlightedCodeInlines(string line, string language, bool preview, RenderTheme t)
+    {
+        if (!preview || string.IsNullOrEmpty(line))
+        {
+            return new Inline[] { new Run(line) { Foreground = t.CodeFg } };
+        }
+
+        var tokens = CodeHighlighter.TokenizeLine(line, language);
+        if (tokens.Count == 0)
+        {
+            return new Inline[] { new Run(line) { Foreground = t.CodeFg } };
+        }
+
+        var list = new List<Inline>(tokens.Count);
+        foreach (var tok in tokens)
+        {
+            var seg = line.Substring(tok.Start, tok.Length);
+            var brush = tok.Kind switch
+            {
+                CodeTokenKind.Keyword => t.CodeKeywordFg,
+                CodeTokenKind.String => t.CodeStringFg,
+                CodeTokenKind.Comment => t.CodeCommentFg,
+                CodeTokenKind.Number => t.CodeNumberFg,
+                _ => t.Text,
+            };
+            var run = new Run(seg) { Foreground = brush };
+            if (tok.Kind == CodeTokenKind.Comment) run.FontStyle = FontStyles.Italic;
+            list.Add(run);
+        }
+        return list;
+    }
+
+    private static Paragraph CodeParagraph(string _, IReadOnlyList<Inline> contents, Thickness padding, Thickness margin, double fontSize, double lineHeight, RenderTheme t)
     {
         var p = new Paragraph
         {
@@ -307,7 +431,7 @@ public static class EditableRenderer
             Padding = padding,
             Margin = margin,
         };
-        p.Inlines.Add(content);
+        foreach (var c in contents) p.Inlines.Add(c);
         return p;
     }
 
@@ -388,7 +512,8 @@ public static class EditableRenderer
         var task = TaskListRegex.Match(trimmed);
         if (task.Success)
         {
-            p.Margin = new Thickness(0, 1.5, 0, 1.5);
+            double indentPx = preview ? ComputeListIndentPixels(line, leadLen) : 0;
+            p.Margin = new Thickness(indentPx, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, task.Length);
             bool isChecked = task.Groups[1].Value is "x" or "X";
             if (preview)
@@ -408,7 +533,8 @@ public static class EditableRenderer
         var ul = Regex.Match(trimmed, @"^[-*+] +");
         if (ul.Success)
         {
-            p.Margin = new Thickness(0, 1.5, 0, 1.5);
+            double indentPx = preview ? ComputeListIndentPixels(line, leadLen) : 0;
+            p.Margin = new Thickness(indentPx, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, ul.Groups[0].Value.Length);
             if (preview)
             {
@@ -427,7 +553,8 @@ public static class EditableRenderer
         var ol = Regex.Match(trimmed, @"^\d+[.)]\s+");
         if (ol.Success)
         {
-            p.Margin = new Thickness(0, 1.5, 0, 1.5);
+            double indentPx = preview ? ComputeListIndentPixels(line, leadLen) : 0;
+            p.Margin = new Thickness(indentPx, 1.5, 0, 1.5);
             var marker = trimmed.Substring(0, ol.Groups[0].Value.Length);
             p.Inlines.Add(preview ? new Run(marker) { Foreground = t.QuoteLine } : Marker(marker, false, t));
             AppendInlineMarkdown(p, trimmed.Substring(marker.Length), preview, t);

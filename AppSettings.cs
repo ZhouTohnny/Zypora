@@ -25,6 +25,9 @@ public sealed class AppSettings
     // 图片优先保存到文档同级 assets/ 目录并使用相对路径(便于携带与分享)
     public bool SaveImagesRelativeToDoc { get; set; } = true;
 
+    // 是否显示左侧大纲侧栏
+    public bool ShowOutline { get; set; }
+
     // 最近打开的文件列表(最多保留 10 条)
     public List<string>? RecentFiles { get; set; }
 

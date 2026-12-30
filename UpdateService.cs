@@ -143,11 +143,77 @@ public static class UpdateService
     {
         var fromJsonTask = CheckJsonAsync(primary, ct);
         var fromReleaseTask = CheckLatestReleaseAsync(ct);
-        var fromJson = await fromJsonTask.ConfigureAwait(false);
-        var fromRelease = await fromReleaseTask.ConfigureAwait(false);
+        var fromProxyTask = CheckProxyLatestAsync(ct);
+        var results = await Task.WhenAll(fromJsonTask, fromReleaseTask, fromProxyTask).ConfigureAwait(false);
 
-        // 所有来源取版本最高的那个(GitHub 上发了新 Release 就能自动跟上)
-        return PickBest(new[] { fromJson, fromRelease });
+        // 所有来源取版本最高的那个(GitHub 上发了新 Release 就能自动跟上;优先代理加速下载)
+        return PickBest(results);
+    }
+
+    /// <summary>Cloudflare Pages 代理源检查(国内免代理加速)。</summary>
+    public static async Task<UpdateInfo?> CheckProxyLatestAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(UpdateConfig.CheckTimeout);
+            using var req = new HttpRequestMessage(HttpMethod.Get, UpdateConfig.ProxyLatestApiUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", "Zypora-update-check");
+            using var resp = await Http.SendAsync(req, cts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            var json = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            return ParseProxyLatest(json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>解析 Cloudflare Pages /api/latest JSON(纯函数,便于单测)。</summary>
+    public static UpdateInfo? ParseProxyLatest(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+
+            string? Get(string name) =>
+                root.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+
+            var tag = Get("tag");
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+            var version = tag!.Trim().TrimStart('v', 'V');
+
+            string? zipUrl = null;
+            if (root.TryGetProperty("zip", out var zipObj) && zipObj.ValueKind == JsonValueKind.Object)
+            {
+                var relPath = zipObj.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(relPath))
+                {
+                    zipUrl = relPath!.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        ? relPath
+                        : UpdateConfig.ProxyOrigin + (relPath.StartsWith('/') ? relPath : "/" + relPath);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(zipUrl)) return null;
+
+            var sha = Get("sha256");
+            var fallback = $"https://github.com/ZhouTohnny/Zypora/releases/download/v{version}/{ZipName}";
+            return new UpdateInfo
+            {
+                Version = version,
+                Url = zipUrl!,
+                Url2 = fallback,
+                Sha256 = string.IsNullOrWhiteSpace(sha) ? null : sha!.Trim(),
+            };
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>取版本最高的有效结果(纯函数,便于单测)。</summary>

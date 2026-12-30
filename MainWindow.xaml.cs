@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -42,12 +42,17 @@ public partial class MainWindow : Window
     private bool _renderQueued;
     private bool _rendering;
     private double _fitWidth;
+    private int _lastLineCount = -1;
 
     private AppSettings _settings = new();
     private AppTheme _theme = AppTheme.Light;
     private double _fontSize = 16;
     private bool _centeredLayout = true;
     private bool _saveImagesRelativeToDoc = true;
+    private bool _showOutline;
+    private readonly string _recoverySessionId = Guid.NewGuid().ToString("N").Substring(0, 12);
+    private readonly DispatcherTimer _recoveryTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private string? _lastOutlineSignature;
 
     // ---- 手动检查更新 ----
     private bool _checkingUpdate;
@@ -89,6 +94,9 @@ public partial class MainWindow : Window
             _groupTimer.Stop();
             _undo.Commit();
         };
+
+        _recoveryTimer.Tick += (_, _) => SaveRecoveryDraftIfDirty();
+        _recoveryTimer.Start();
 
         TextCompositionManager.AddPreviewTextInputStartHandler(Editor, (_, _) => _composing = true);
         TextCompositionManager.AddPreviewTextInputUpdateHandler(Editor, (_, _) => _composing = true);
@@ -136,6 +144,8 @@ public partial class MainWindow : Window
         _fontSize = _settings.ResolveFontSize();
         _centeredLayout = _settings.CenteredLayout;
         _saveImagesRelativeToDoc = _settings.SaveImagesRelativeToDoc;
+        _showOutline = _settings.ShowOutline;
+        if (_showOutline) OutlineBorder.Visibility = Visibility.Visible;
 
         _mode = ViewMode.Preview;
         SetDocument(BuildForMode(LoadWelcomeText()));
@@ -173,9 +183,22 @@ public partial class MainWindow : Window
         _suppressChanged = true;
         Editor.Document = doc;
         _suppressChanged = false;
+        _lastLineCount = CountLines(EditableRenderer.ReadSource(doc));
         FitContentToWidth();
         RefreshDirty();
         UpdateStatusBar();
+        if (_showOutline) RefreshOutline();
+    }
+
+    private static int CountLines(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return 1;
+        int n = 1;
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n') n++;
+        }
+        return n;
     }
 
     private const double MaxComfortableWidth = 860;
@@ -251,13 +274,75 @@ public partial class MainWindow : Window
 
         if (_mode == ViewMode.Preview)
         {
-            // 大文档输入时做轻微防抖,避免每敲一字都全量重建 FlowDocument 造成卡顿
+            if (TryIncrementalReRender(source, caret))
+            {
+                _renderTimer.Stop();
+                if (_showOutline) RefreshOutline();
+                return;
+            }
+
+            // 大文档输入且涉及块级结构变化时做轻微防抖,避免每敲一字都全量重建
             if (source.Length >= 3000) ScheduleRender(120);
             else QueueRender();
         }
         else
         {
             ScheduleRender(350);
+        }
+    }
+
+    /// <summary>尝试仅重渲染当前单个普通段落;返回 true 表示已完成增量更新。</summary>
+    private bool TryIncrementalReRender(string source, int caret)
+    {
+        if (_rendering || FindBar.Visibility == Visibility.Visible) return false;
+        if (!Editor.Selection.IsEmpty) return false;
+
+        int lineCount = CountLines(source);
+        if (_lastLineCount <= 0 || lineCount != _lastLineCount)
+        {
+            _lastLineCount = lineCount;
+            return false;
+        }
+
+        var paragraph = Editor.CaretPosition?.Paragraph;
+        if (paragraph == null || !Editor.Document.Blocks.Contains(paragraph)) return false;
+
+        var rawLines = source.Split('\n');
+        int lineIndex = LineEditor.FindLine(rawLines, Math.Clamp(caret, 0, source.Length), out _);
+        if (lineIndex < 0 || lineIndex >= rawLines.Length) return false;
+
+        // 判断该行是否在围栏代码块内
+        var raw = rawLines[lineIndex];
+        var lineText = raw.EndsWith('\r') ? raw.Substring(0, raw.Length - 1) : raw;
+        bool inFence = LineEditor.IsInsideFence(source, Math.Clamp(caret, 0, source.Length));
+
+        // 只有在顶级 Blocks 数量与行数一致时,才能安全地 1:1 映射当前段落
+        if (Editor.Document.Blocks.Count != rawLines.Length) return false;
+
+        _rendering = true;
+        _suppressChanged = true;
+        try
+        {
+            bool updated = EditableRenderer.TryUpdateParagraphInPlace(
+                Editor.Document,
+                paragraph,
+                lineText,
+                lineIndex,
+                DocDir,
+                AppContext.BaseDirectory,
+                RenderTheme.Of(_theme),
+                _fontSize,
+                isInsideSpecialBlock: inFence);
+            if (!updated) return false;
+
+            Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(
+                Editor.Document, Math.Clamp(caret, 0, source.Length));
+            return true;
+        }
+        finally
+        {
+            _suppressChanged = false;
+            _rendering = false;
         }
     }
 
@@ -547,6 +632,122 @@ public partial class MainWindow : Window
 
     private void OnCode(object sender, RoutedEventArgs e) => ToggleInline("`");
 
+    private void OnInsertLink(object sender, RoutedEventArgs e)
+    {
+        var source = GetSourceText();
+        int start = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.Start);
+        int end = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.End);
+        var (text, selStart, selEnd) = InlineEditor.InsertLink(source, start, end);
+
+        SetDocument(BuildForMode(text));
+        var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(selStart, 0, text.Length));
+        var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(selEnd, 0, text.Length));
+        Editor.Selection.Select(p1, p2);
+        _undo.Command(GetSourceText(), selEnd);
+        Editor.Focus();
+    }
+
+    private void OnToggleOutline(object sender, RoutedEventArgs e)
+    {
+        _showOutline = !_showOutline;
+        OutlineBorder.Visibility = _showOutline && !_reading ? Visibility.Visible : Visibility.Collapsed;
+        if (_showOutline) RefreshOutline(force: true);
+        FitContentToWidth();
+
+        var s = SettingsStore.Load(SettingsStore.DefaultDir);
+        s.ShowOutline = _showOutline;
+        SettingsStore.Save(SettingsStore.DefaultDir, s);
+        _settings = s;
+    }
+
+    private void RefreshOutline(bool force = false)
+    {
+        if (OutlinePanel == null) return;
+        var source = GetSourceText();
+        var items = OutlineParser.Parse(source, maxLevel: 3);
+
+        var sig = string.Join("|", items.Select(i => $"{i.Level}:{i.LineIndex}:{i.Title}"));
+        if (!force && sig == _lastOutlineSignature) return;
+        _lastOutlineSignature = sig;
+
+        OutlinePanel.Children.Clear();
+        if (items.Count == 0)
+        {
+            OutlinePanel.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = "暂无标题",
+                FontSize = 12,
+                Foreground = Resources["Br.Muted"] as Brush ?? Brushes.Gray,
+                Margin = new Thickness(10, 8, 10, 8),
+            });
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            int targetOffset = item.CharOffset;
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = item.Title,
+                ToolTip = item.Title,
+                Style = (Style)FindResource("ToolbarButton"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8 + (item.Level - 1) * 14, 5, 8, 5),
+                FontSize = item.Level == 1 ? 13 : (item.Level == 2 ? 12.5 : 12),
+                FontWeight = item.Level == 1 ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = Resources[item.Level == 1 ? "Br.Fg" : "Br.Muted"] as Brush ?? Brushes.Gray,
+                Margin = new Thickness(0, 1, 0, 1),
+            };
+            btn.Click += (_, _) =>
+            {
+                var doc = Editor.Document;
+                var len = GetSourceText().Length;
+                var ptr = DocumentCaret.GetPointerAtCharOffset(doc, Math.Clamp(targetOffset, 0, len));
+                Editor.CaretPosition = ptr;
+                if (ptr.Parent is FrameworkContentElement fce) fce.BringIntoView();
+                Editor.Focus();
+            };
+            OutlinePanel.Children.Add(btn);
+        }
+    }
+
+    private void SaveRecoveryDraftIfDirty()
+    {
+        if (!HasUnsavedChanges())
+        {
+            RecoveryStore.DeleteDraft(RecoveryStore.DefaultDir, _recoverySessionId);
+            return;
+        }
+        RecoveryStore.SaveDraft(RecoveryStore.DefaultDir, _recoverySessionId, _currentFile, GetSourceText());
+    }
+
+    internal void OfferRecoveryIfAvailable()
+    {
+        var drafts = RecoveryStore.ListDrafts(RecoveryStore.DefaultDir);
+        if (drafts.Count == 0) return;
+
+        var latest = drafts[0];
+        var label = string.IsNullOrWhiteSpace(latest.FilePath) ? "未命名草稿" : Path.GetFileName(latest.FilePath);
+        var time = latest.SavedAtUtc.ToLocalTime().ToString("MM-dd HH:mm");
+        var answer = ConfirmWindow.Ask(this, _theme, "发现未保存的草稿",
+            $"检测到上次意外退出前保存的「{label}」（{time}），是否恢复？", "恢复", "丢弃", "取消");
+
+        if (answer == ConfirmResult.Primary)
+        {
+            _currentFile = latest.FilePath;
+            SetDocument(BuildForMode(latest.Content));
+            _undo.Reset(latest.Content, 0);
+            RefreshDirty();
+            UpdateChrome();
+            ShowUpdateStatus("已恢复未保存草稿", 3000);
+        }
+        else if (answer == ConfirmResult.Secondary)
+        {
+            RecoveryStore.DeleteDraft(RecoveryStore.DefaultDir, latest.SessionId);
+        }
+    }
+
     private void OnCodeBlock(object sender, RoutedEventArgs e)
     {
         var source = GetSourceText();
@@ -737,1447 +938,6 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---- 阅读模式(沉浸式) ----
-
-    private void OnEnterReading(object sender, RoutedEventArgs e) => EnterReadingMode();
-
-    private void OnExitReading(object sender, RoutedEventArgs e) => ExitReadingMode();
-
-    private void EnterReadingMode()
-    {
-        if (_reading) return;
-        _reading = true;
-
-        _styleBeforeReading = WindowStyle;
-        _resizeBeforeReading = ResizeMode;
-        _findBarBeforeReading = FindBar.Visibility;
-
-        double vScroll = GetVerticalScrollOffset();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-
-        // 强制切到预览并重建文档(同时清除可能残留的查找高亮)
-        if (_mode != ViewMode.Preview || _findBarBeforeReading == Visibility.Visible)
-        {
-            _mode = ViewMode.Preview;
-            UpdateModeMenu();
-            var source = GetSourceText();
-            SetDocument(BuildForMode(source));
-            Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(caret, 0, source.Length));
-        }
-
-        Editor.IsReadOnly = true;
-        FindBar.Visibility = Visibility.Collapsed;
-        ToolbarBorder.Visibility = Visibility.Collapsed;
-        StatusBarBorder.Visibility = Visibility.Collapsed;
-        ExitReadingButton.Visibility = Visibility.Visible;
-        InitReadingScrollBar();
-
-        // 无边框 + 顶部按住可拖动 + 边缘可拖动调整大小(用 WindowChrome,不画任何边框)
-        ResizeMode = ResizeMode.CanResize;
-        System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
-        {
-            CaptionHeight = 36,
-            ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(0),
-            UseAeroCaptionButtons = false,
-        });
-        WindowStyle = WindowStyle.None;
-        SetVerticalScrollOffset(vScroll);
-        Editor.Focus();
-    }
-
-    private void ExitReadingMode()
-    {
-        if (!_reading) return;
-        _reading = false;
-
-        double vScroll = GetVerticalScrollOffset();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-
-        ExitReadingButton.Visibility = Visibility.Collapsed;
-        ResetReadingScrollBar();
-        ToolbarBorder.Visibility = Visibility.Visible;
-        StatusBarBorder.Visibility = Visibility.Visible;
-        FindBar.Visibility = _findBarBeforeReading;
-
-        // 顺序很关键:必须先恢复 WindowStyle/ResizeMode,再清除 WindowChrome。
-        // 反过来的话,WPF 会在窗口还是 None 样式时清理圆角区域,之后恢复样式又把
-        // DWM 外框状态搞脏 —— 表现为退出阅读模式后标题栏退化成"经典"灰蓝外框。
-        WindowStyle = _styleBeforeReading;
-        ResizeMode = _resizeBeforeReading;
-        System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
-
-        Editor.IsReadOnly = false;
-        _mode = ViewMode.Preview;
-        UpdateModeMenu();
-        var source = GetSourceText();
-        SetDocument(BuildForMode(source));
-        Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(caret, 0, source.Length));
-        if (FindBar.Visibility == Visibility.Visible)
-        {
-            RecomputeMatches();
-            PaintHighlights();
-            UpdateMatchLabel();
-        }
-        SetVerticalScrollOffset(vScroll);
-        Editor.Focus();
-    }
-
-    private double GetVerticalScrollOffset()
-    {
-        Editor.ApplyTemplate();
-        return Editor.Template?.FindName("PART_ContentHost", Editor) is System.Windows.Controls.ScrollViewer sv
-            ? sv.VerticalOffset
-            : 0;
-    }
-
-    private void SetVerticalScrollOffset(double offset)
-    {
-        if (offset <= 0) return;
-        Editor.ApplyTemplate();
-        if (Editor.Template?.FindName("PART_ContentHost", Editor) is System.Windows.Controls.ScrollViewer sv)
-        {
-            sv.ScrollToVerticalOffset(offset);
-        }
-    }
-
-    // 阅读模式:右侧滚动条平时隐藏,滚动时出现,5 秒无操作后淡出
-    private void InitReadingScrollBar()
-    {
-        Editor.ApplyTemplate();
-        if (Editor.Template?.FindName("PART_ContentHost", Editor) is not System.Windows.Controls.ScrollViewer host) return;
-        host.ApplyTemplate();
-        if (host.Template?.FindName("PART_VerticalScrollBar", host) is not System.Windows.Controls.Primitives.ScrollBar bar) return;
-
-        _readingScrollBar = bar;
-        bar.BeginAnimation(OpacityProperty, null);
-        bar.Opacity = 0;
-        bar.IsHitTestVisible = false;
-        _scrollBarTimer.Stop();
-    }
-
-    private void ShowReadingScrollBarTemporarily()
-    {
-        if (!_reading) return;
-        if (_readingScrollBar == null) InitReadingScrollBar();
-        if (_readingScrollBar == null) return;
-
-        _readingScrollBar.BeginAnimation(OpacityProperty, null);
-        _readingScrollBar.Opacity = 1;
-        _readingScrollBar.IsHitTestVisible = true;
-        _scrollBarTimer.Stop();
-        _scrollBarTimer.Start();
-    }
-
-    private void HideReadingScrollBar()
-    {
-        var bar = _readingScrollBar;
-        if (bar == null) return;
-
-        // 鼠标在滚动条上或正在拖动滑块时保持可见
-        if (bar.IsMouseOver || IsScrollThumbDragging(bar))
-        {
-            _scrollBarTimer.Start();
-            return;
-        }
-
-        var fade = new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(300));
-        fade.Completed += (_, _) =>
-        {
-            if (!bar.IsMouseOver && !IsScrollThumbDragging(bar)) bar.IsHitTestVisible = false;
-        };
-        bar.BeginAnimation(OpacityProperty, fade);
-    }
-
-    private static bool IsScrollThumbDragging(System.Windows.Controls.Primitives.ScrollBar bar)
-    {
-        bar.ApplyTemplate();
-        if (bar.Template?.FindName("PART_Track", bar) is System.Windows.Controls.Primitives.Track track && track.Thumb != null)
-        {
-            return track.Thumb.IsDragging;
-        }
-        return false;
-    }
-
-    private void ResetReadingScrollBar()
-    {
-        _scrollBarTimer.Stop();
-        var bar = _readingScrollBar;
-        if (bar == null) return;
-        bar.BeginAnimation(OpacityProperty, null);
-        bar.Opacity = 1;
-        bar.IsHitTestVisible = true;
-    }
-
-    // ---- File / export ----
-
-    // 新建:开一个新窗口,便于同时编辑多个文件
-    private static int _cascadeIndex;
-
-    private MainWindow CreateNewWindow()
-    {
-        var w = new MainWindow();
-        w.ClearDocument(undoable: false);
-
-        // 相对当前窗口做阶梯偏移,避免与当前窗口完全重合
-        if (double.IsNaN(Left) || double.IsNaN(Top) || WindowState != WindowState.Normal)
-        {
-            w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            return w;
-        }
-
-        _cascadeIndex = (_cascadeIndex + 1) % 8;
-        double delta = 26 * (_cascadeIndex + 1);
-        var wa = SystemParameters.WorkArea;
-
-        double left = Math.Max(wa.Left, Math.Min(Left + delta, wa.Right - w.Width));
-        double top = Math.Max(wa.Top, Math.Min(Top + delta, wa.Bottom - w.Height));
-
-        w.WindowStartupLocation = WindowStartupLocation.Manual;
-        w.Left = left;
-        w.Top = top;
-        return w;
-    }
-
-    private void OnNewWindow(object sender, RoutedEventArgs e)
-    {
-        CreateNewWindow().Show();
-    }
-
-    // 清空:空白或新建时的默认内容直接清空,其余先确认;清空可 Ctrl+Z 撤销
-    private void OnClear(object sender, RoutedEventArgs e)
-    {
-        if (ClearPolicy.NeedsConfirm(GetSourceText(), _welcomeText))
-        {
-            var result = ConfirmWindow.Ask(this, _theme, "清空文档",
-                "确定要清空当前文档吗?清空后可以按 Ctrl+Z 撤销。", "清空", null, "取消");
-            if (result != ConfirmResult.Primary) return;
-        }
-        ClearDocument();
-    }
-
-    private void ClearDocument(bool undoable = true)
-    {
-        _renderTimer.Stop();
-        _groupTimer.Stop();
-
-        var before = GetSourceText();
-        if (undoable)
-        {
-            if (before.Length > 0)
-            {
-                // 清空前的原文入栈,使清空可以 Ctrl+Z 撤回
-                int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-                _undo.Command(before, caret);
-            }
-        }
-        else
-        {
-            _undo.Reset("", 0);
-        }
-
-        SetDocument(BuildForMode(""));
-        _savedText = GetSourceText();
-        RefreshDirty();
-
-        if (undoable)
-        {
-            // 记录清空后的空状态,这样清空后再输入时 Ctrl+Z 会先回到空、再回到清空前
-            _undo.Change(_savedText, 0);
-            _undo.Commit();
-        }
-
-        _currentFile = null;
-        DetachFileMonitor();
-        ClearFileFlags();
-        UpdateChrome();
-        Editor.Focus();
-    }
-
-    private void OnOpen(object sender, RoutedEventArgs e)
-    {
-        if (!ConfirmDiscard()) return;
-
-        var dlg = new OpenFileDialog
-        {
-            Filter = "Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*",
-        };
-        if (dlg.ShowDialog() != true) return;
-        LoadFile(dlg.FileName);
-    }
-
-    // 从路径加载(供"打开"对话框、右键"打开方式"、命令行共用)
-    public void OpenFile(string path) => LoadFile(path);
-
-    private void LoadFile(string path)
-    {
-        try
-        {
-            var text = File.ReadAllText(path);
-            _currentFile = path;
-            _renderTimer.Stop();
-            _groupTimer.Stop();
-            SetDocument(BuildForMode(text));
-            _savedText = GetSourceText();
-            RefreshDirty();
-            _undo.Reset(_savedText, 0);
-            AttachFileMonitor(path, _savedText);
-            ClearFileFlags();
-            RecordRecentFile(path);
-            UpdateChrome();
-            Editor.Focus();
-        }
-        catch (Exception ex)
-        {
-            ShowError("打开失败", ex);
-        }
-    }
-
-    private void RecordRecentFile(string path)
-    {
-        try
-        {
-            var s = SettingsStore.Load(SettingsStore.DefaultDir);
-            s.AddRecentFile(path);
-            SettingsStore.Save(SettingsStore.DefaultDir, s);
-            _settings = s;
-            RefreshRecentFilesMenu();
-        }
-        catch
-        {
-            // 记录最近文件失败不影响主流程
-        }
-    }
-
-    private void RefreshRecentFilesMenu()
-    {
-        if (RecentFilesMenuItem == null) return;
-        RecentFilesMenuItem.Items.Clear();
-
-        var list = SettingsStore.Load(SettingsStore.DefaultDir).RecentFiles;
-        if (list == null || list.Count == 0)
-        {
-            RecentFilesMenuItem.Items.Add(new System.Windows.Controls.MenuItem
-            {
-                Header = "（无记录）",
-                IsEnabled = false,
-            });
-            return;
-        }
-
-        foreach (var file in list)
-        {
-            var path = file;
-            var item = new System.Windows.Controls.MenuItem
-            {
-                Header = Path.GetFileName(path),
-                ToolTip = path,
-            };
-            item.Click += (_, _) =>
-            {
-                if (!File.Exists(path))
-                {
-                    ConfirmWindow.Alert(this, _theme, "文件不存在", $"找不到文件：\n{path}");
-                    return;
-                }
-                if (!ConfirmDiscard()) return;
-                LoadFile(path);
-            };
-            RecentFilesMenuItem.Items.Add(item);
-        }
-
-        RecentFilesMenuItem.Items.Add(new System.Windows.Controls.Separator
-        {
-            Style = (Style)FindResource("MenuSeparator"),
-        });
-        var clear = new System.Windows.Controls.MenuItem { Header = "清空记录" };
-        clear.Click += (_, _) =>
-        {
-            var s = SettingsStore.Load(SettingsStore.DefaultDir);
-            s.RecentFiles = new List<string>();
-            SettingsStore.Save(SettingsStore.DefaultDir, s);
-            _settings = s;
-            RefreshRecentFilesMenu();
-        };
-        RecentFilesMenuItem.Items.Add(clear);
-    }
-
-    private void OnSave(object sender, RoutedEventArgs e) => Save();
-
-    private void OnSaveAs(object sender, RoutedEventArgs e) => SaveAs();
-
-    /// <summary>新建文档首次保存时弹出,明确提示输入文件名。</summary>
-    internal static SaveFileDialog CreateSaveDialog() => new()
-    {
-        Title = "保存文档 — 请输入文件名",
-        Filter = "Markdown 文件 (*.md)|*.md|所有文件 (*.*)|*.*",
-        FileName = "未命名.md",
-        DefaultExt = ".md",
-        AddExtension = true,
-        OverwritePrompt = true,
-        ValidateNames = true,
-    };
-
-    private bool SaveAs()
-    {
-        var dlg = CreateSaveDialog();
-        if (_currentFile != null)
-        {
-            dlg.Title = "另存为";
-            dlg.FileName = Path.GetFileName(_currentFile);
-            var dir = Path.GetDirectoryName(_currentFile);
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) dlg.InitialDirectory = dir;
-        }
-        if (dlg.ShowDialog(this) != true) return false;
-
-        try
-        {
-            var text = GetSourceText();
-            File.WriteAllText(dlg.FileName, text);
-            _currentFile = dlg.FileName;
-            _savedText = text;
-            AttachFileMonitor(_currentFile, text);
-            ClearFileFlags();
-            RecordRecentFile(_currentFile);
-            RefreshDirty();
-            UpdateChrome();
-            ShowUpdateStatus("已保存", 2000);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            ShowError("保存失败", ex);
-            return false;
-        }
-    }
-
-    private bool Save()
-    {
-        if (_currentFile == null)
-        {
-            var dlg = CreateSaveDialog();
-            if (dlg.ShowDialog(this) != true) return false;
-            _currentFile = dlg.FileName;
-        }
-
-        try
-        {
-            var text = GetSourceText();
-            if (_fileConflict && !ConfirmOverwriteExternal()) return false;
-
-            File.WriteAllText(_currentFile, text);
-            _savedText = text;
-            AttachFileMonitor(_currentFile, text);
-            ClearFileFlags();
-            RecordRecentFile(_currentFile);
-            RefreshDirty();
-            UpdateChrome();
-            ShowUpdateStatus("已保存", 2000);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            ShowError("保存失败", ex);
-            return false;
-        }
-    }
-
-    // 供更新流程调用:返回 false 表示用户取消(中止更新)
-    internal bool ConfirmForUpdate() => ConfirmDiscard();
-
-    internal void SuppressClosingPrompt() => _skipClosingPrompt = true;
-
-    // ---- 外部文件修改 ----
-
-    internal void ApplyExternalChange(string text)
-    {
-        if (_currentFile == null) return;
-
-        var decision = ExternalFileChange.Decide(text, GetSourceText(), HasUnsavedChanges());
-        if (decision == ExternalFileDecision.Ignore)
-        {
-            ClearFileFlags();
-            return;
-        }
-        if (decision == ExternalFileDecision.Reload)
-        {
-            ReloadExternal(text);
-            return;
-        }
-
-        _fileConflict = true;
-        _fileDeleted = false;
-        UpdateFileStatus();
-    }
-
-    internal void ApplyExternalDeleted()
-    {
-        if (_currentFile == null) return;
-        _fileDeleted = true;
-        _fileConflict = false;
-        UpdateFileStatus();
-    }
-
-    private void ReloadExternal(string text)
-    {
-        double scroll = GetVerticalScrollOffset();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        int selStart = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.Start);
-        int selEnd = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.End);
-
-        _renderTimer.Stop();
-        _renderQueued = false;
-        _groupTimer.Stop();
-        SetDocument(BuildForMode(text));
-        _savedText = GetSourceText();
-        int len = _savedText.Length;
-        _undo.Reset(_savedText, Math.Clamp(caret, 0, len));
-
-        if (selStart != selEnd)
-        {
-            var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(Math.Min(selStart, selEnd), 0, len));
-            var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(Math.Max(selStart, selEnd), 0, len));
-            Editor.Selection.Select(p1, p2);
-        }
-        else
-        {
-            Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(caret, 0, len));
-        }
-
-        _fileMonitor?.UpdateDiskText(text);
-        ClearFileFlags();
-        RefreshDirty();
-        if (FindBar.Visibility == Visibility.Visible)
-        {
-            RecomputeMatches();
-            PaintHighlights();
-            UpdateMatchLabel();
-        }
-        SetVerticalScrollOffset(scroll);
-    }
-
-    private void ReloadFromDisk()
-    {
-        if (_currentFile == null) return;
-        if (!ConfirmDiscard()) return;
-        LoadFile(_currentFile);
-    }
-
-    private void OnReloadFile(object sender, RoutedEventArgs e) => ReloadFromDisk();
-
-    private bool ConfirmOverwriteExternal()
-    {
-        var result = ConfirmWindow.Ask(this, _theme, "文件已被外部修改",
-            "磁盘上的内容已被其他程序修改,继续保存会覆盖这些修改。", "覆盖", null, "取消");
-        return result == ConfirmResult.Primary;
-    }
-
-    private void AttachFileMonitor(string path, string text)
-    {
-        DetachFileMonitor();
-        try
-        {
-            _fileMonitor = new FileChangeMonitor(path, () => TryReadAllText(path), (kind, newText) =>
-            {
-                if (Dispatcher.HasShutdownStarted) return;
-                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-                {
-                    if (kind == FileChangeKind.Deleted) ApplyExternalDeleted();
-                    else if (newText != null) ApplyExternalChange(newText);
-                }));
-            });
-            _fileMonitor.UpdateDiskText(text);
-        }
-        catch (Exception)
-        {
-            _fileMonitor = null;
-        }
-    }
-
-    private void DetachFileMonitor()
-    {
-        _fileMonitor?.Dispose();
-        _fileMonitor = null;
-    }
-
-    private static string? TryReadAllText(string path)
-        => File.Exists(path) ? File.ReadAllText(path) : null;
-
-    private void ClearFileFlags()
-    {
-        _fileConflict = false;
-        _fileDeleted = false;
-        UpdateFileStatus();
-    }
-
-    private void UpdateFileStatus()
-    {
-        if (_fileDeleted) ShowFileStatus("文件已被删除,保存将重新创建");
-        else if (_fileConflict) ShowFileStatus("文件已在外部修改,保存将覆盖");
-        else ShowFileStatus(null);
-    }
-
-    private void ShowFileStatus(string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            FileStatusText.Text = "";
-            FileStatusText.Visibility = Visibility.Collapsed;
-            FileStatusBadge.Visibility = Visibility.Collapsed;
-            return;
-        }
-        FileStatusText.Text = text;
-        FileStatusText.Visibility = Visibility.Visible;
-        FileStatusBadge.Visibility = Visibility.Visible;
-    }
-
-    internal string? CurrentFilePath => _currentFile;
-
-    // ---- 设置(齿轮)/ 手动检查更新 ----
-
-    private void OnSettingsMenu(object sender, RoutedEventArgs e)
-    {
-        var s = SettingsStore.Load(SettingsStore.DefaultDir);
-        AutoUpdateItem.IsChecked = s.AutoUpdate;
-        CenteredLayoutItem.IsChecked = _centeredLayout;
-        RelativeImageItem.IsChecked = _saveImagesRelativeToDoc;
-        var cm = SettingsMenuButton.ContextMenu;
-        if (cm == null) return;
-        cm.PlacementTarget = SettingsMenuButton;
-        cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        cm.IsOpen = true;
-    }
-
-    private async void OnCheckUpdate(object sender, RoutedEventArgs e) => await CheckForUpdatesManuallyAsync();
-
-    private void OnToggleAutoUpdate(object sender, RoutedEventArgs e)
-    {
-        var settings = SettingsStore.Load(SettingsStore.DefaultDir);
-        settings.AutoUpdate = AutoUpdateItem.IsChecked;
-        SettingsStore.Save(SettingsStore.DefaultDir, settings);
-        _settings = settings;
-
-        if (settings.AutoUpdate)
-        {
-            ShowUpdateStatus("已开启自动更新 · 退出时静默安装", 4000);
-        }
-        else if (UpdateCenter.Shared.IsReady && UpdateCenter.Shared.ReadyInfo is { } ready)
-        {
-            ShowUpdateStatus($"已关闭自动更新 · v{ready.Version} 已就绪", 6000);
-        }
-        else
-        {
-            ShowUpdateStatus("已关闭自动更新", 4000);
-        }
-    }
-
-    /// <summary>自动更新关闭时,提示新版本已下载就绪。</summary>
-    internal void ShowUpdateReadyHint(UpdateInfo info)
-    {
-        ShowUpdateStatus($"新版本 v{info.Version} 已就绪 · 可在设置中安装", 0);
-    }
-
-    private async Task CheckForUpdatesManuallyAsync()
-    {
-        if (_checkingUpdate) return;
-        _checkingUpdate = true;
-        ShowUpdateStatus("正在检查更新…", 0);
-
-        try
-        {
-            var result = await UpdateService.CheckManualAsync();
-            var current = UpdateService.CurrentVersion();
-
-            if (result.IsFailure || result.Info == null)
-            {
-                ShowUpdateStatus("检查更新失败:" + (result.Error ?? "未知错误"), 6000);
-                return;
-            }
-
-            var info = result.Info;
-            if (!UpdateService.IsNewer(info.Version, current))
-            {
-                ShowUpdateStatus($"已是最新版本 v{current}", 4000);
-                return;
-            }
-
-            // 手动检查不受「跳过此版本」限制,用户主动要看就给结果
-            ShowUpdateStatus($"发现新版本 v{info.Version}", 0);
-            var win = new UpdateWindow(info, AppContext.BaseDirectory, current, _theme, UpdateCenter.Shared) { Owner = this };
-            win.ShowDialog();
-
-            if (win.SkipRequested)
-            {
-                var s = SettingsStore.Load(SettingsStore.DefaultDir);
-                s.SkippedVersion = info.Version;
-                SettingsStore.Save(SettingsStore.DefaultDir, s);
-                _settings = s;
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowUpdateStatus("检查更新失败:" + ex.Message, 6000);
-        }
-        finally
-        {
-            _checkingUpdate = false;
-            if (UpdateStatusText.Text.StartsWith("正在检查更新", StringComparison.Ordinal))
-            {
-                HideUpdateStatus();
-            }
-        }
-    }
-
-    private void ShowUpdateStatus(string text, int autoHideMs)
-    {
-        UpdateStatusText.Text = text;
-        UpdateStatusText.Visibility = Visibility.Visible;
-        UpdateStatusBadge.Visibility = Visibility.Visible;
-        _statusTimer.Stop();
-        if (autoHideMs > 0)
-        {
-            _statusTimer.Interval = TimeSpan.FromMilliseconds(autoHideMs);
-            _statusTimer.Start();
-        }
-    }
-
-    private void HideUpdateStatus()
-    {
-        _statusTimer.Stop();
-        UpdateStatusText.Visibility = Visibility.Collapsed;
-        UpdateStatusBadge.Visibility = Visibility.Collapsed;
-    }
-
-    // 有未保存改动时询问;返回 false 表示用户取消(应中止当前操作)
-    private bool ConfirmDiscard()
-    {
-        if (!HasUnsavedChanges()) return true;
-
-        var result = ConfirmWindow.Ask(this, _theme, "未保存的更改",
-            "当前文档有未保存的更改,是否保存?", "保存", "不保存", "取消");
-
-        return result switch
-        {
-            ConfirmResult.Cancel => false,
-            ConfirmResult.Primary => Save(),
-            _ => true,
-        };
-    }
-
-    protected override void OnClosing(CancelEventArgs e)
-    {
-        if (!_skipClosingPrompt && !ConfirmDiscard())
-        {
-            e.Cancel = true;
-            return;
-        }
-        TableClipboard.Copied -= _onTableCopied;
-        DetachFileMonitor();
-        base.OnClosing(e);
-    }
-
-    // ---- 预览表格:点击/拖选单元格 + Ctrl+C 复制 + 右键菜单 ----
-
-    private void OnEditorPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        var pt = e.GetPosition(Editor);
-
-        // 点击任务列表复选框:直接切换勾选状态
-        if (!_reading && EditableRenderer.HitTestTaskCheckbox(Editor, pt) is { } taskBox)
-        {
-            var source = GetSourceText();
-            var (changed, nextText) = LineEditor.ToggleTaskAtLine(source, taskBox.LineIndex);
-            if (changed)
-            {
-                double scroll = GetVerticalScrollOffset();
-                int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-                ApplyCommandText(nextText, Math.Clamp(caret, 0, nextText.Length));
-                SetVerticalScrollOffset(scroll);
-            }
-            e.Handled = true;
-            return;
-        }
-
-        // Ctrl+点击链接(或阅读模式下直接点击):用系统默认浏览器打开安全协议链接
-        if ((_reading || Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) &&
-            EditableRenderer.HitTestLinkUrl(Editor, pt) is { } linkUrl)
-        {
-            if (TryOpenExternalUrl(linkUrl))
-            {
-                e.Handled = true;
-                return;
-            }
-        }
-
-        // 点在单元格文字上:交给单元格内的只读文本控件做字符级选择
-        if (EditableRenderer.HitTestCellText(Editor, pt) is System.Windows.Controls.RichTextBox cellRtb)
-        {
-            SetActiveCellTextBox(cellRtb);
-            ClearTableSelection();
-            EndTableDrag();
-            return;
-        }
-
-        SetActiveCellTextBox(null);
-        var cell = EditableRenderer.HitTestTableCell(Editor, pt);
-        if (cell == null)
-        {
-            ClearTableSelection();
-            EndTableDrag();
-            return;
-        }
-
-        BeginTableDrag(cell);
-        Editor.Focus();
-        e.Handled = true;
-    }
-
-    private bool TryOpenExternalUrl(string url)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return false;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme is not ("http" or "https" or "mailto")) return false;
-        try
-        {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            ShowError("无法打开链接", ex);
-            return true;
-        }
-    }
-
-    internal void SetActiveCellTextBox(System.Windows.Controls.RichTextBox? cellRtb)
-    {
-        if (_activeCellTextBox != null && !ReferenceEquals(_activeCellTextBox, cellRtb))
-        {
-            try
-            {
-                _activeCellTextBox.Selection.Select(
-                    _activeCellTextBox.Document.ContentStart,
-                    _activeCellTextBox.Document.ContentStart);
-            }
-            catch
-            {
-            }
-        }
-        _activeCellTextBox = cellRtb;
-    }
-
-    private void OnEditorPreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (_tableDragAnchor == null || e.LeftButton != MouseButtonState.Pressed) return;
-        var cell = EditableRenderer.HitTestTableCell(Editor, e.GetPosition(Editor));
-        if (cell != null && ReferenceEquals(cell.Model, _tableDragAnchor.Model))
-        {
-            ExtendTableDrag(cell);
-        }
-    }
-
-    private void OnEditorPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        EndTableDrag();
-    }
-
-    internal static bool IsTableCellText(DependencyObject? node)
-    {
-        while (node != null)
-        {
-            if (node is System.Windows.Controls.Border { Tag: TableCellInfo }) return true;
-            node = LogicalTreeHelper.GetParent(node);
-        }
-        return false;
-    }
-
-    /// <summary>开始表格拖选(锚点保持,直到鼠标抬起)。</summary>
-    internal void BeginTableDrag(TableCellInfo cell)
-    {
-        _tableDragAnchor = cell;
-        SelectTableCellRange(cell, cell);
-    }
-
-    /// <summary>把拖选范围从锚点扩展到当前单元格。</summary>
-    internal void ExtendTableDrag(TableCellInfo cell)
-    {
-        if (_tableDragAnchor == null) return;
-        if (!ReferenceEquals(cell.Model, _tableDragAnchor.Model)) return;
-        SelectTableCellRange(_tableDragAnchor, cell);
-    }
-
-    private void EndTableDrag() => _tableDragAnchor = null;
-
-    private void OnEditorPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        var pt = e.GetPosition(Editor);
-        if (EditableRenderer.HitTestCellText(Editor, pt) is System.Windows.Controls.RichTextBox cellRtb)
-        {
-            // 单元格文字上右键:拦截默认右键落点移动光标(防止刚划选的几个字在菜单弹出前被取消选中)
-            SetActiveCellTextBox(cellRtb);
-            ClearTableSelection();
-            EndTableDrag();
-            cellRtb.Focus();
-            e.Handled = true;
-            return;
-        }
-
-        SetActiveCellTextBox(null);
-        var cell = EditableRenderer.HitTestTableCell(Editor, pt);
-        if (cell != null)
-        {
-            if (!_highlightedCells.Contains(cell.CellBorder))
-            {
-                SelectTableCellRange(cell, cell);
-            }
-            Editor.Focus();
-            e.Handled = true;
-            return;
-        }
-
-        if (EditableRenderer.HitTestTableMenuTarget(Editor, pt) != null)
-        {
-            Editor.Focus();
-            e.Handled = true;
-        }
-    }
-
-    private void OnEditorPreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        var pt = e.GetPosition(Editor);
-        var target = EditableRenderer.HitTestTableMenuTarget(Editor, pt);
-        if (target?.ContextMenu is { } menu)
-        {
-            OpenTableContextMenu(menu);
-            e.Handled = true;
-        }
-    }
-
-    private void OnEditorContextMenuOpening(object sender, System.Windows.Controls.ContextMenuEventArgs e)
-    {
-        var pt = Mouse.GetPosition(Editor);
-        if (EditableRenderer.HitTestCellText(Editor, pt) is { ContextMenu: { } textMenu })
-        {
-            StyleContextMenu(textMenu);
-            return;
-        }
-
-        var target = EditableRenderer.HitTestTableMenuTarget(Editor, pt);
-        if (target?.ContextMenu is { } menu)
-        {
-            OpenTableContextMenu(menu);
-            e.Handled = true;
-        }
-    }
-
-    private void StyleContextMenu(System.Windows.Controls.ContextMenu menu)
-    {
-        foreach (var key in Resources.Keys)
-        {
-            menu.Resources[key] = Resources[key];
-        }
-        if (TryFindResource(typeof(System.Windows.Controls.ContextMenu)) is Style cmStyle)
-        {
-            menu.Style = cmStyle;
-        }
-        if (TryFindResource(typeof(System.Windows.Controls.MenuItem)) is Style miStyle)
-        {
-            foreach (var item in menu.Items.OfType<System.Windows.Controls.MenuItem>())
-            {
-                item.Style = miStyle;
-            }
-        }
-    }
-
-    private void OpenTableContextMenu(System.Windows.Controls.ContextMenu menu)
-    {
-        StyleContextMenu(menu);
-        menu.PlacementTarget = Editor;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-        menu.IsOpen = true;
-    }
-
-    internal void SelectTableCellRange(TableCellInfo from, TableCellInfo to)
-    {
-        ClearTableSelection();
-
-        int minR = Math.Min(from.RowIndex, to.RowIndex);
-        int maxR = Math.Max(from.RowIndex, to.RowIndex);
-        int minC = Math.Min(from.ColumnIndex, to.ColumnIndex);
-        int maxC = Math.Max(from.ColumnIndex, to.ColumnIndex);
-
-        var highlightBrush = Resources["Br.Checked"] as Brush
-            ?? new SolidColorBrush(Color.FromArgb(90, 0xCF, 0xE3, 0xFF));
-
-        foreach (var info in from.TableCells)
-        {
-            if (info.RowIndex >= minR && info.RowIndex <= maxR &&
-                info.ColumnIndex >= minC && info.ColumnIndex <= maxC)
-            {
-                info.CellBorder.Background = highlightBrush;
-                _highlightedCells.Add(info.CellBorder);
-            }
-        }
-
-        _selectedTableText = TableClipboard.RangeText(from.Model, minR, maxR, minC, maxC);
-        _selectedTableSingleCell = minR == maxR && minC == maxC;
-    }
-
-    internal string? SelectedTableText => _selectedTableText;
-
-    private void ClearTableSelection()
-    {
-        var headerBg = RenderTheme.Of(_theme).TableHeaderBg;
-        foreach (var border in _highlightedCells)
-        {
-            border.Background = border.Tag is TableCellInfo { RowIndex: 0 } ? headerBg : Brushes.Transparent;
-        }
-        _highlightedCells.Clear();
-        _selectedTableText = null;
-        _selectedTableSingleCell = false;
-    }
-
-    private bool TryCopySelectedTableCells()
-    {
-        var activeCell = _activeCellTextBox
-            ?? (Keyboard.FocusedElement as System.Windows.Controls.RichTextBox);
-        if (activeCell != null && IsTableCellText(activeCell) && !activeCell.Selection.IsEmpty)
-        {
-            var cellSel = activeCell.Selection.Text.TrimEnd('\r', '\n');
-            if (!string.IsNullOrEmpty(cellSel))
-            {
-                return TableClipboard.CopyWithNotice(cellSel, "已复制选中文字");
-            }
-        }
-
-        if (string.IsNullOrEmpty(_selectedTableText) || !Editor.Selection.IsEmpty) return false;
-        return TableClipboard.CopyWithNotice(_selectedTableText,
-            _selectedTableSingleCell ? "已复制单元格" : "已复制选中表格内容");
-    }
-
-    private void OnEditorCopying(object sender, DataObjectCopyingEventArgs e)
-    {
-        if (TryCopySelectedTableCells())
-        {
-            e.CancelCommand();
-            e.Handled = true;
-            return;
-        }
-
-        var selected = Editor.Selection.Text;
-        if (string.IsNullOrEmpty(selected) || !selected.Contains('|')) return;
-
-        var converted = TableClipboard.ConvertSelectionText(selected);
-        if (converted != selected)
-        {
-            TableClipboard.CopyWithNotice(converted, "已复制表格内容");
-            e.CancelCommand();
-            e.Handled = true;
-        }
-    }
-
-    private async void OnExportPdf(object sender, RoutedEventArgs e)
-    {
-        var save = new SaveFileDialog
-        {
-            Filter = "PDF 文件 (*.pdf)|*.pdf",
-            FileName = _currentFile == null ? "文档.pdf" : Path.GetFileNameWithoutExtension(_currentFile) + ".pdf",
-        };
-        if (save.ShowDialog() != true) return;
-
-        var source = GetSourceText();
-        var docDir = DocDir;
-        var appDir = AppContext.BaseDirectory;
-        ShowUpdateStatus("正在导出 PDF…", 0);
-
-        try
-        {
-            var bytes = await Task.Run(() => PdfExporter.Export(source, docDir, appDir));
-            await File.WriteAllBytesAsync(save.FileName, bytes);
-            ShowUpdateStatus("PDF 已导出", 2500);
-        }
-        catch (Exception ex)
-        {
-            HideUpdateStatus();
-            ShowError("导出失败", ex);
-        }
-    }
-
-    private async void OnExportWord(object sender, RoutedEventArgs e)
-    {
-        var save = new SaveFileDialog
-        {
-            Filter = "Word 文档 (*.docx)|*.docx",
-            DefaultExt = ".docx",
-            AddExtension = true,
-            FileName = _currentFile == null ? "文档.docx" : Path.GetFileNameWithoutExtension(_currentFile) + ".docx",
-        };
-        if (save.ShowDialog() != true) return;
-
-        var source = GetSourceText();
-        var docDir = DocDir;
-        var appDir = AppContext.BaseDirectory;
-        ShowUpdateStatus("正在导出 Word…", 0);
-
-        try
-        {
-            var bytes = await Task.Run(() => WordExporter.Export(source, docDir, appDir));
-            await File.WriteAllBytesAsync(save.FileName, bytes);
-            ShowUpdateStatus("Word 已导出", 2500);
-        }
-        catch (Exception ex)
-        {
-            HideUpdateStatus();
-            ShowError("导出 Word 失败", ex);
-        }
-    }
-
-    private async void OnExportHtml(object sender, RoutedEventArgs e)
-    {
-        var save = new SaveFileDialog
-        {
-            Filter = "HTML 网页 (*.html;*.htm)|*.html;*.htm",
-            DefaultExt = ".html",
-            AddExtension = true,
-            FileName = _currentFile == null ? "文档.html" : Path.GetFileNameWithoutExtension(_currentFile) + ".html",
-        };
-        if (save.ShowDialog() != true) return;
-
-        var source = GetSourceText();
-        var docDir = DocDir;
-        var appDir = AppContext.BaseDirectory;
-        var title = _currentFile == null ? null : Path.GetFileNameWithoutExtension(_currentFile);
-        var theme = _theme;
-        ShowUpdateStatus("正在导出 HTML…", 0);
-
-        try
-        {
-            var html = await Task.Run(() => HtmlExporter.Export(source, title, docDir, appDir, theme));
-            await File.WriteAllTextAsync(save.FileName, html, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            ShowUpdateStatus("HTML 已导出", 2500);
-        }
-        catch (Exception ex)
-        {
-            HideUpdateStatus();
-            ShowError("导出 HTML 失败", ex);
-        }
-    }
-
-    // ---- 图片:粘贴 / 拖拽 / 插入 ----
-
-    private void OnPasting(object sender, DataObjectPastingEventArgs e)
-    {
-        if (_reading)
-        {
-            e.CancelCommand();
-            return;
-        }
-
-        try
-        {
-            if (e.SourceDataObject.GetDataPresent(DataFormats.Bitmap) &&
-                e.SourceDataObject.GetData(DataFormats.Bitmap) is BitmapSource)
-            {
-                e.CancelCommand();
-                var img = Clipboard.GetImage();
-                if (img != null) InsertClipboardImage(img);
-                return;
-            }
-
-            if (e.SourceDataObject.GetDataPresent(DataFormats.FileDrop))
-            {
-                var files = e.SourceDataObject.GetData(DataFormats.FileDrop) as string[];
-                var images = files?.Where(ImageSupport.IsImageExtension).ToArray();
-                if (images is { Length: > 0 })
-                {
-                    e.CancelCommand();
-                    InsertImageFiles(images);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowError("粘贴图片失败", ex);
-        }
-    }
-
-    private void OnDragOver(object sender, DragEventArgs e)
-    {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-        bool hasMd = files?.Any(ImageSupport.IsMarkdownExtension) == true;
-        bool hasImg = !_reading && files?.Any(ImageSupport.IsImageExtension) == true;
-
-        e.Effects = (hasMd || hasImg) ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    private void OnDrop(object sender, DragEventArgs e)
-    {
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-        if (files == null || files.Length == 0) return;
-
-        var mdFile = files.FirstOrDefault(ImageSupport.IsMarkdownExtension);
-        if (mdFile != null)
-        {
-            e.Handled = true;
-            if (_reading) ExitReadingMode();
-            if (!ConfirmDiscard()) return;
-            LoadFile(mdFile);
-            return;
-        }
-
-        if (_reading)
-        {
-            e.Handled = true;
-            return;
-        }
-
-        var images = files.Where(ImageSupport.IsImageExtension).ToArray();
-        if (images.Length == 0) return;
-
-        e.Handled = true;
-        InsertImageFiles(images);
-    }
-
-    // 未保存文档先提示保存(用户取消则中止)
-    private bool EnsureSavedForImage() => _currentFile != null || Save();
-
-    private (string TargetDir, bool UseRelative) ResolveImageTarget()
-    {
-        if (_saveImagesRelativeToDoc && !string.IsNullOrEmpty(DocDir))
-        {
-            return (Path.Combine(DocDir, "assets"), true);
-        }
-        return (AssetsDir, false);
-    }
-
-    private void InsertClipboardImage(BitmapSource img)
-    {
-        if (!EnsureSavedForImage()) return;
-        try
-        {
-            var (dir, relative) = ResolveImageTarget();
-            var path = ImageSupport.SaveBitmapToAssets(img, dir, NewToken());
-            var mdPath = relative ? "assets/" + Path.GetFileName(path) : path;
-            InsertImageMarkdown(new[] { mdPath });
-        }
-        catch (Exception ex)
-        {
-            ShowError("保存图片副本失败", ex);
-        }
-    }
-
-    private void InsertImageFiles(IReadOnlyList<string> files)
-    {
-        if (!EnsureSavedForImage()) return;
-        var (dir, relative) = ResolveImageTarget();
-        var copied = new List<string>();
-        try
-        {
-            foreach (var f in files)
-            {
-                var path = ImageSupport.CopyFileToAssets(f, dir, NewToken());
-                copied.Add(relative ? "assets/" + Path.GetFileName(path) : path);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowError("复制图片失败", ex);
-        }
-
-        if (copied.Count > 0) InsertImageMarkdown(copied);
-    }
-
-    private void InsertImageMarkdown(IReadOnlyList<string> paths)
-    {
-        var source = GetSourceText();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        var (text, newCaret) = ImageSupport.InsertImageLines(source, caret, paths);
-        ApplyCommandText(text, newCaret);
-    }
-
-    private static string NewToken() => Guid.NewGuid().ToString("N").Substring(0, 8);
-
-    private void ShowError(string title, Exception ex)
-        => ConfirmWindow.Alert(this, _theme, title, ex.Message);
-
-    // ---- 查找 / 替换 ----
-
-    private SearchOptions CurrentSearchOptions()
-        => new(CaseBox.IsChecked == true, WholeWordBox.IsChecked == true, RegexBox.IsChecked == true);
-
-    private void ShowFind(bool replace)
-    {
-        FindBar.Visibility = Visibility.Visible;
-        ReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
-        ReplaceBox.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
-        ReplaceButton.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
-        ReplaceAllButton.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
-        FindBox.Focus();
-        FindBox.SelectAll();
-        RebuildForSearch(selectCurrent: true);
-    }
-
-    private void OnFindTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-    {
-        if (FindBar.Visibility != Visibility.Visible) return;
-        RebuildForSearch(selectCurrent: false);
-    }
-
-    private void OnFindOptionChanged(object sender, RoutedEventArgs e)
-    {
-        if (FindBar.Visibility != Visibility.Visible) return;
-        RebuildForSearch(selectCurrent: true);
-    }
-
-    private void OnFindKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter || e.Key == Key.Return) { MoveMatch(1); e.Handled = true; }
-        else if (e.Key == Key.Escape) { CloseFind(); e.Handled = true; }
-    }
-
-    private void OnReplaceKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter || e.Key == Key.Return) { ReplaceCurrent(); e.Handled = true; }
-        else if (e.Key == Key.Escape) { CloseFind(); e.Handled = true; }
-    }
-
-    private void OnFindNext(object sender, RoutedEventArgs e) => MoveMatch(1);
-
-    private void OnFindPrev(object sender, RoutedEventArgs e) => MoveMatch(-1);
-
-    private void OnFindClose(object sender, RoutedEventArgs e) => CloseFind();
-
-    // 重建文档以清除旧高亮,再重新计算并上色
-    private void RebuildForSearch(bool selectCurrent)
-    {
-        var source = GetSourceText();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        SetDocument(BuildForMode(source));
-        Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, caret);
-
-        RecomputeMatches();
-        PaintHighlights();
-        UpdateMatchLabel();
-        if (selectCurrent && _matchIndex >= 0) SelectMatch(_matchIndex);
-    }
-
-    private void RecomputeMatches()
-    {
-        _matches.Clear();
-        _matches.AddRange(SearchService.Find(GetSourceText(), FindBox.Text, CurrentSearchOptions()));
-        _matchIndex = _matches.Count == 0 ? -1 : Math.Clamp(_matchIndex, 0, _matches.Count - 1);
-        if (_matches.Count > 0 && _matchIndex < 0) _matchIndex = 0;
-    }
-
-    private void MoveMatch(int delta)
-    {
-        if (_matches.Count == 0) { UpdateMatchLabel(); return; }
-        _matchIndex = (_matchIndex + delta + _matches.Count) % _matches.Count;
-        PaintHighlights();
-        UpdateMatchLabel();
-        SelectMatch(_matchIndex);
-    }
-
-    private void PaintHighlights()
-    {
-        var theme = RenderTheme.Of(_theme);
-        _suppressChanged = true;
-        try
-        {
-            for (int i = 0; i < _matches.Count; i++)
-            {
-                var (start, len) = _matches[i];
-                var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start);
-                var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start + len);
-                var range = new TextRange(p1, p2);
-                range.ApplyPropertyValue(TextElement.BackgroundProperty, i == _matchIndex ? theme.CurrentMatchBg : theme.MatchBg);
-            }
-        }
-        finally
-        {
-            _suppressChanged = false;
-        }
-    }
-
-    private void SelectMatch(int index)
-    {
-        var (start, len) = _matches[index];
-        var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start);
-        var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, start + len);
-        Editor.Selection.Select(p1, p2);
-        if (p1.Parent is FrameworkContentElement fce)
-        {
-            fce.BringIntoView();
-        }
-    }
-
-    private void UpdateMatchLabel()
-    {
-        if (string.IsNullOrEmpty(FindBox.Text)) MatchLabel.Text = "";
-        else if (_matches.Count == 0) MatchLabel.Text = "无匹配";
-        else MatchLabel.Text = $"{_matchIndex + 1}/{_matches.Count}";
-    }
-
-    private void OnReplace(object sender, RoutedEventArgs e) => ReplaceCurrent();
-
-    private void ReplaceCurrent()
-    {
-        if (_matchIndex < 0 || _matchIndex >= _matches.Count) return;
-
-        var opts = CurrentSearchOptions();
-        var (text, caret) = SearchService.ReplaceOne(
-            GetSourceText(), _matches[_matchIndex], ReplaceBox.Text, FindBox.Text, opts);
-        ApplyCommandText(text, caret);
-
-        var nextMatches = SearchService.Find(GetSourceText(), FindBox.Text, opts);
-        int nextIdx = -1;
-        for (int i = 0; i < nextMatches.Count; i++)
-        {
-            if (nextMatches[i].Start >= caret)
-            {
-                nextIdx = i;
-                break;
-            }
-        }
-        _matchIndex = nextIdx >= 0 ? nextIdx : (nextMatches.Count > 0 ? 0 : -1);
-        RebuildForSearch(selectCurrent: true);
-    }
-
-    private void OnReplaceAll(object sender, RoutedEventArgs e)
-    {
-        var (text, count) = SearchService.ReplaceAll(GetSourceText(), FindBox.Text, ReplaceBox.Text, CurrentSearchOptions());
-        if (count > 0) ApplyCommandText(text, 0);
-        RebuildForSearch(selectCurrent: false);
-        MatchLabel.Text = count > 0 ? $"替换 {count} 处" : "无匹配";
-    }
-
-    private void ApplyCommandText(string newText, int newCaret)
-    {
-        _renderTimer.Stop();
-        _groupTimer.Stop();
-        SetDocument(BuildForMode(newText));
-        Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(newCaret, 0, newText.Length));
-        _undo.Command(GetSourceText(), newCaret);
-    }
-
-    private void CloseFind()
-    {
-        FindBar.Visibility = Visibility.Collapsed;
-        _matches.Clear();
-        _matchIndex = -1;
-        MatchLabel.Text = "";
-
-        var source = GetSourceText();
-        int caret = DocumentCaret.GetCaretOffset(Editor.Document, Editor.CaretPosition);
-        SetDocument(BuildForMode(source));
-        Editor.CaretPosition = DocumentCaret.GetPointerAtCharOffset(Editor.Document, caret);
-        Editor.Focus();
-    }
-
     // ---- keyboard shortcuts (Typora style) ----
 
     /// <summary>焦点在表格单元格文字里时需要屏蔽的“改正文”快捷键。</summary>
@@ -2185,7 +945,7 @@ public partial class MainWindow : Window
     {
         if (!ctrl) return false;
         if (shift && key is Key.K or Key.T or Key.D7 or Key.O or Key.Z or Key.X or Key.L) return true;
-        return key is Key.B or Key.I or Key.K or Key.Z or Key.Y or Key.D1 or Key.D2 or Key.D3 or Key.D4 or Key.D5 or Key.D6;
+        return key is Key.B or Key.I or Key.K or Key.L or Key.Z or Key.Y or Key.D1 or Key.D2 or Key.D3 or Key.D4 or Key.D5 or Key.D6;
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -2250,6 +1010,26 @@ public partial class MainWindow : Window
 
         if (ctrl && e.Key == Key.F) { ShowFind(false); e.Handled = true; return; }
         if (ctrl && e.Key == Key.H) { ShowFind(true); e.Handled = true; return; }
+        if (ctrl && shift && e.Key == Key.M) { OnToggleOutline(this, new RoutedEventArgs()); e.Handled = true; return; }
+
+        if (e.Key == Key.Tab && !ctrl && !inCellText && _mode != ViewMode.Raw)
+        {
+            var source = GetSourceText();
+            int start = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.Start);
+            int end = DocumentCaret.GetCaretOffset(Editor.Document, Editor.Selection.End);
+            var (handled, text, selStart, selEnd) = LineEditor.IndentListRange(source, start, end, outdent: shift);
+            if (handled)
+            {
+                SetDocument(BuildForMode(text));
+                var p1 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(selStart, 0, text.Length));
+                var p2 = DocumentCaret.GetPointerAtCharOffset(Editor.Document, Math.Clamp(selEnd, 0, text.Length));
+                Editor.Selection.Select(p1, p2);
+                _undo.Command(GetSourceText(), selEnd);
+                Editor.Focus();
+                e.Handled = true;
+                return;
+            }
+        }
 
         if ((e.Key == Key.Enter || e.Key == Key.Return) && !ctrl && !shift && !_composing && !inCellText && _mode != ViewMode.Raw && Editor.Selection.IsEmpty)
         {
@@ -2260,6 +1040,7 @@ public partial class MainWindow : Window
         else if (ctrl && e.Key == Key.I && !blockEditingShortcut) { OnItalic(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.X && !blockEditingShortcut) { OnStrikethrough(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.L && !blockEditingShortcut) { OnTaskList(this, new RoutedEventArgs()); e.Handled = true; }
+        else if (ctrl && e.Key == Key.L && !blockEditingShortcut) { OnInsertLink(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.K && !blockEditingShortcut) { OnCodeBlock(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && shift && e.Key == Key.T && !blockEditingShortcut) { OnInsertTable(this, new RoutedEventArgs()); e.Handled = true; }
         else if (ctrl && e.Key == Key.K && !blockEditingShortcut) { OnCode(this, new RoutedEventArgs()); e.Handled = true; }
