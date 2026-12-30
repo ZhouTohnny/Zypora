@@ -1,9 +1,9 @@
 {
-  "version": "1.3.3",
-  "url": "https://github.com/ZhouTohnny/Zypora/releases/download/v1.3.3/Zypora-win-x64.zip",
+  "version": "1.3.4",
+  "url": "https://github.com/ZhouTohnny/Zypora/releases/download/v1.3.4/Zypora-win-x64.zip",
   "url2": "https://github.com/ZhouTohnny/Zypora/releases/latest/download/Zypora-win-x64.zip",
-  "sha256": "dfe23926ad9e510663fa26314fa44d59fae98626bf1fb832659ecb66ceb202ee",
-  "notes": "· feat: add compression, proxy updates, crash recovery, outline, syntax highlight, list indent, links, incremental render, and split MainWindow",
-  "changelog": "本次更新 (v1.3.3)\n· feat: add compression, proxy updates, crash recovery, outline, syntax highlight, list indent, links, incremental render, and split MainWindow",
+  "sha256": "a5ebdcc462a2f11e6525f0df40a9b8a9f197cb7e834a065f7a66cc0b1d693a61",
+  "notes": "· fix(ui): float update toast at top-right (3s auto-hide) and right-align Settings/Theme menus; · feat: add compression, proxy updates, crash recovery, outline, syntax highlight, list indent, links, incremental render, and split MainWindow",
+  "changelog": "本次更新 (v1.3.4)\n· fix(ui): float update toast at top-right (3s auto-hide) and right-align Settings/Theme menus\n· feat: add compression, proxy updates, crash recovery, outline, syntax highlight, list indent, links, incremental render, and split MainWindow",
   "_comment": "发布新版本时:改 version(必须大于程序当前版本);url 换成你的国内直链最优先;sha256 若重新打包需同步更新或清空;notes 显示在更新提示窗口;changelog 显示在更新完成后的提示窗口(可多行,回车用 \\n)。提示:程序也会检查 GitHub 最新 Release,所以只要 Release 带 Zypora-win-x64.zip 附件即可被自动发现"
 }
