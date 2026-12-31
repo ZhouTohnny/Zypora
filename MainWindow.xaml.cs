@@ -933,6 +933,10 @@ public partial class MainWindow : Window
         Editor.Background = new SolidColorBrush(c.EditorBg);
         Editor.CaretBrush = new SolidColorBrush(c.Caret);
         ThemeNative.ApplyTitleBarTheme(this, _theme);
+        if (_reading)
+        {
+            ThemeNative.ApplyReadingRoundedCorners(this, _theme);
+        }
 
         // 用新主题重建文档
         var source = GetSourceText();

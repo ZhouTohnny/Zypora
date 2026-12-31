@@ -41,17 +41,23 @@ public partial class MainWindow
         ExitReadingButton.Visibility = Visibility.Visible;
         InitReadingScrollBar();
 
-        // 无边框 + 顶部按住可拖动 + 边缘可拖动调整大小(用 WindowChrome,不画任何边框)
+        // 无边框 + 顶部按住可拖动 + 边缘可拖动调整大小 + 圆角(Windows 11 优先 DWM 原生抗锯齿圆角与柔和阴影)
         ResizeMode = ResizeMode.CanResize;
+        bool nativeRounded = ThemeNative.ApplyReadingRoundedCorners(this, _theme);
         System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome
         {
             CaptionHeight = 36,
             ResizeBorderThickness = new Thickness(6),
-            GlassFrameThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(0),
+            GlassFrameThickness = nativeRounded ? new Thickness(1) : new Thickness(0),
+            CornerRadius = nativeRounded ? new CornerRadius(0) : new CornerRadius(12),
             UseAeroCaptionButtons = false,
         });
         WindowStyle = WindowStyle.None;
+        if (nativeRounded)
+        {
+            // 修改 WindowStyle 会触发 Windows 重新评估窗口框架属性,此处补一次圆角设置
+            ThemeNative.ApplyReadingRoundedCorners(this, _theme);
+        }
         SetVerticalScrollOffset(vScroll);
         Editor.Focus();
     }
@@ -77,6 +83,7 @@ public partial class MainWindow
         WindowStyle = _styleBeforeReading;
         ResizeMode = _resizeBeforeReading;
         System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
+        ThemeNative.ResetWindowFrame(this, _theme);
 
         Editor.IsReadOnly = false;
         _mode = ViewMode.Preview;

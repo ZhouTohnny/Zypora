@@ -1322,10 +1322,17 @@ internal static class WindowTests
         T.Eq("drag needs anchor", "",
             typeof(MainWindow).GetProperty("SelectedTableText", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(w) as string ?? "");
 
+        var toColorRef = typeof(MainWindow).Assembly.GetType("Zypora.ThemeNative")!
+            .GetMethod("ToColorRef", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        T.Eq("colorref byte order", 0x563412, (int)toColorRef.Invoke(null, new object[] { Color.FromRgb(0x12, 0x34, 0x56) })!);
+
         Call(w, "ShowFind", false);
         T.Eq("find bar shown", Visibility.Visible, findBar.Visibility);
         Call(w, "EnterReadingMode");
         T.Eq("reading hides find bar", Visibility.Collapsed, findBar.Visibility);
+        var readingChrome = System.Windows.Shell.WindowChrome.GetWindowChrome(w);
+        T.Ok("reading chrome rounded",
+            readingChrome != null && (readingChrome.GlassFrameThickness.Left > 0 || readingChrome.CornerRadius.TopLeft > 0));
         Call(w, "ExitReadingMode");
         T.Eq("reading restores find bar", Visibility.Visible, findBar.Visibility);
         T.Eq("reading restores window style", WindowStyle.SingleBorderWindow, w.WindowStyle);
